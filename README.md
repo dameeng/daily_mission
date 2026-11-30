@@ -88,14 +88,7 @@ VITE_SUPABASE_ANON_KEY=복사한 anon 키
 - 같은 그룹 사람의 기록만 볼 수 있고, 인증은 수정·삭제할 수 없습니다
 - 사진은 비공개 저장소에 올라가고, 로그인한 사용자에게만 1시간짜리 주소로 보여줍니다
 
-## 배포 (GitHub Pages)
-사이트 주소: https://dameeng.github.io/daily_mission/
-
-- `master` 브랜치에 올리면 `.github/workflows/deploy.yml`이 자동으로 빌드하고 배포합니다 (1~2분)
-- 처음 한 번: 저장소 **Settings → Pages → Source**를 **GitHub Actions**로 설정
-- Supabase **Authentication → URL Configuration**의 Site URL과 Redirect URLs에 위 주소 추가
-- 배포 상태는 저장소의 **Actions** 탭에서 볼 수 있습니다
-
 ## 다음 단계
+- Vercel에 배포 (환경 변수 두 개를 Vercel 설정에도 넣기)
 - PWA 설정 (홈 화면에 추가)
 - 마감 전 미완료자 알림 (Supabase Edge Functions + 예약 작업)
