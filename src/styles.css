@@ -164,6 +164,9 @@ input:disabled { background: #f6f6f9; color: var(--muted); }
 .card.me .week { margin-top: 14px; }
 .hint-line { margin: -2px 0 6px; }
 
+.login-box h3 { text-align: left; }
+.login-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; }
+
 .install-steps { display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
 
 /* 앱으로 열었을 때 아이폰 상단(노치) 영역 피하기 */

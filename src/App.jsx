@@ -61,20 +61,39 @@ function PhotoViewer({ photo, title, sub, onClose }) {
 }
 
 // ---------------------------------------------------------------------
-// 로그인 (Supabase: 이메일 링크 / 구글 / 카카오)
+// 로그인 (Supabase: 이메일 + 비밀번호 / 구글 / 카카오)
+// 비밀번호 방식은 앱 안에서 바로 로그인되므로 아이폰 홈 화면 앱(PWA)에서도 된다.
 // ---------------------------------------------------------------------
 function RealLogin() {
+  // login: 로그인 / signup: 회원가입 / confirm: 가입 후 메일 확인 안내 / reset: 비밀번호 찾기
+  const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
-  const { busy, error, go } = useAsync();
+  const [password, setPassword] = useState('');
+  const [password2, setPassword2] = useState('');
+  const [notice, setNotice] = useState('');
+  const { busy, error, setError, go } = useAsync();
+
+  const switchTo = (m) => { setMode(m); setError(''); setNotice(''); setPassword(''); setPassword2(''); };
 
   const submit = (e) => {
     e.preventDefault();
-    go(async () => {
-      await api.signInWithEmail(email);
-      setSent(true);
-    });
+    if (mode === 'login') {
+      go(() => api.signIn(email, password)); // 성공하면 App 이 알아서 다음 화면으로 넘어간다
+    } else if (mode === 'signup') {
+      if (password !== password2) { setError('비밀번호가 서로 달라요'); return; }
+      go(async () => {
+        const { needsConfirm } = await api.signUp(email, password);
+        if (needsConfirm) switchTo('confirm');
+      });
+    } else if (mode === 'reset') {
+      go(async () => {
+        await api.sendPasswordReset(email);
+        setNotice('비밀번호 재설정 메일을 보냈어요. 메일의 링크를 눌러 새 비밀번호를 정한 뒤, 여기서 로그인해 주세요.');
+      });
+    }
   };
+
+  const title = { login: '로그인', signup: '회원가입', reset: '비밀번호 찾기' }[mode];
 
   return (
     <div className="center-screen">
@@ -93,16 +112,90 @@ function RealLogin() {
           </button>
         )}
         {PROVIDERS.length > 0 && <div className="or">또는</div>}
-        {sent ? (
-          <div className="success">📬 <b>{email}</b>로 로그인 링크를 보냈어요. 메일함에서 링크를 눌러 주세요.</div>
+
+        {mode === 'confirm' ? (
+          <div className="stack">
+            <div className="success">
+              📬 <b>{email}</b>로 확인 메일을 보냈어요.<br />
+              메일의 <b>확인 링크</b>를 눌러 주세요. 노트북이나 다른 기기에서 눌러도 괜찮아요.
+            </div>
+            <button className="btn primary" onClick={() => switchTo('login')}>확인했어요, 로그인하기</button>
+            <button
+              className="link small"
+              disabled={busy}
+              onClick={() => go(async () => { await api.resendConfirm(email); setNotice('확인 메일을 다시 보냈어요.'); })}
+            >
+              메일이 안 왔어요 (다시 보내기)
+            </button>
+            {notice && <div className="notice">{notice}</div>}
+          </div>
         ) : (
           <form onSubmit={submit} className="stack">
-            <input type="email" placeholder="이메일 주소" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <button className="btn" disabled={busy}>이메일로 로그인 링크 받기</button>
+            <h3>{title}</h3>
+            <input type="email" placeholder="이메일 주소" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            {mode !== 'reset' && (
+              <input
+                type="password"
+                placeholder="비밀번호 (6자 이상)"
+                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            )}
+            {mode === 'signup' && (
+              <input
+                type="password"
+                placeholder="비밀번호 확인"
+                autoComplete="new-password"
+                value={password2}
+                onChange={(e) => setPassword2(e.target.value)}
+              />
+            )}
+            <button className="btn primary" disabled={busy}>
+              {mode === 'login' ? '로그인' : mode === 'signup' ? '가입하기' : '재설정 메일 받기'}
+            </button>
+            {notice && <div className="notice">{notice}</div>}
+            <div className="login-links">
+              {mode !== 'login' && <button type="button" className="link small" onClick={() => switchTo('login')}>로그인</button>}
+              {mode !== 'signup' && <button type="button" className="link small" onClick={() => switchTo('signup')}>처음이에요 (회원가입)</button>}
+              {mode !== 'reset' && <button type="button" className="link small" onClick={() => switchTo('reset')}>비밀번호를 잊었어요</button>}
+            </div>
           </form>
         )}
         {error && <div className="error">{error}</div>}
       </div>
+    </div>
+  );
+}
+
+/** 비밀번호 재설정 메일의 링크로 들어왔을 때 새 비밀번호를 정하는 화면 */
+function NewPassword({ onDone }) {
+  const [password, setPassword] = useState('');
+  const [password2, setPassword2] = useState('');
+  const [done, setDone] = useState(false);
+  const { busy, error, setError, go } = useAsync();
+  const submit = (e) => {
+    e.preventDefault();
+    if (password !== password2) { setError('비밀번호가 서로 달라요'); return; }
+    go(async () => { await api.updatePassword(password); setDone(true); });
+  };
+  return (
+    <div className="center-screen">
+      <div className="logo">🔑</div>
+      <h2>새 비밀번호 정하기</h2>
+      {done ? (
+        <div className="stack login-box">
+          <div className="success">비밀번호를 바꿨어요. 아이폰 앱에서도 새 비밀번호로 로그인하면 돼요.</div>
+          <button className="btn primary" onClick={onDone}>계속하기</button>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="stack login-box">
+          <input type="password" placeholder="새 비밀번호 (6자 이상)" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <input type="password" placeholder="새 비밀번호 확인" autoComplete="new-password" value={password2} onChange={(e) => setPassword2(e.target.value)} />
+          <button className="btn primary" disabled={busy}>비밀번호 바꾸기</button>
+          {error && <div className="error">{error}</div>}
+        </form>
+      )}
     </div>
   );
 }
@@ -712,11 +805,15 @@ function GroupHome({ user, group, onLeaveGroup, onSwitchUser, onLogout }) {
 export default function App() {
   const [user, setUser] = useState(undefined);
   const [group, setGroup] = useState(null);
+  const [recovering, setRecovering] = useState(false);
 
   useEffect(() => {
     const refresh = () => api.currentUser().then(setUser).catch(() => setUser(null));
     refresh();
-    return api.onAuthChange(refresh); // 이메일 링크·소셜 로그인 후 돌아왔을 때
+    return api.onAuthChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') setRecovering(true); // 비밀번호 재설정 링크로 들어옴
+      refresh(); // 로그인·로그아웃, 메일 확인 링크로 돌아왔을 때
+    });
   }, []);
 
   const logout = async () => { await api.logout(); setGroup(null); setUser(null); };
@@ -728,6 +825,7 @@ export default function App() {
   };
 
   if (user === undefined) return null;
+  if (recovering) return <NewPassword onDone={() => setRecovering(false)} />;
   if (!user) return IS_MOCK ? <Login onLogin={setUser} /> : <RealLogin />;
   if (user.needsNickname) return <NicknameSetup user={user} onDone={setUser} onLogout={logout} />;
   if (!group) return <GroupPicker user={user} onPick={setGroup} onLogout={logout} />;

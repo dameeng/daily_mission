@@ -67,14 +67,61 @@ const toCheckin = (c, urls) => ({
   createdAt: c.created_at,
 });
 
+function checkEmail(email) {
+  const e = email.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new ApiError('이메일 주소를 확인해 주세요');
+  return e;
+}
+
+function checkPassword(password) {
+  if (!password || password.length < 6) throw new ApiError('비밀번호는 6자 이상으로 정해 주세요');
+}
+
 export const api = {
   mode: 'supabase',
 
   // ----- 로그인 -----
-  signInWithEmail: async (email) => {
-    const e = email.trim();
-    if (!e.includes('@')) throw new ApiError('이메일 주소를 확인해 주세요');
-    check(await supabase.auth.signInWithOtp({ email: e, options: { emailRedirectTo: appUrl() } }));
+  // 이메일 + 비밀번호 방식. 메일 링크를 누르지 않고 앱 안에서 바로 로그인되므로
+  // 아이폰 홈 화면 앱(PWA)에서도 동작한다. 메일 확인 링크는 노트북 등 아무 기기에서 눌러도 된다.
+
+  /** 회원가입. 메일 확인이 켜져 있으면 { needsConfirm: true } 를 돌려준다 */
+  signUp: async (email, password) => {
+    const e = checkEmail(email);
+    checkPassword(password);
+    const res = await supabase.auth.signUp({ email: e, password, options: { emailRedirectTo: appUrl() } });
+    if (res.error) {
+      if (/already registered|already exists/i.test(res.error.message)) throw new ApiError('이미 가입된 이메일이에요. 로그인해 주세요');
+      check(res);
+    }
+    // 이미 가입된 이메일이면 Supabase 는 보안상 오류 대신 빈 identities 를 돌려준다
+    if (res.data.user && res.data.user.identities?.length === 0) throw new ApiError('이미 가입된 이메일이에요. 로그인해 주세요');
+    return { needsConfirm: !res.data.session };
+  },
+
+  signIn: async (email, password) => {
+    const e = checkEmail(email);
+    if (!password) throw new ApiError('비밀번호를 입력해 주세요');
+    const res = await supabase.auth.signInWithPassword({ email: e, password });
+    if (res.error) {
+      if (/not confirmed/i.test(res.error.message)) throw new ApiError('아직 메일 확인을 안 했어요. 메일함의 확인 링크를 눌러 주세요 (노트북에서 눌러도 돼요)');
+      if (/invalid login credentials/i.test(res.error.message)) throw new ApiError('이메일 또는 비밀번호가 맞지 않아요');
+      check(res);
+    }
+  },
+
+  /** 확인 메일 다시 보내기 */
+  resendConfirm: async (email) => {
+    check(await supabase.auth.resend({ type: 'signup', email: checkEmail(email), options: { emailRedirectTo: appUrl() } }));
+  },
+
+  /** 비밀번호 재설정 메일. 링크를 누른 기기에서 새 비밀번호를 정한다 */
+  sendPasswordReset: async (email) => {
+    check(await supabase.auth.resetPasswordForEmail(checkEmail(email), { redirectTo: appUrl() }));
+  },
+
+  updatePassword: async (password) => {
+    checkPassword(password);
+    check(await supabase.auth.updateUser({ password }));
   },
 
   signInWithProvider: async (provider) => {
@@ -84,7 +131,8 @@ export const api = {
   /** 로그인 상태가 바뀌면 cb 호출. 해제 함수를 돌려준다 */
   onAuthChange: (cb) => {
     // onAuthStateChange 콜백 안에서 바로 Supabase 를 호출하면 멈출 수 있어 한 박자 미룬다
-    const { data } = supabase.auth.onAuthStateChange(() => setTimeout(cb, 0));
+    // event 가 'PASSWORD_RECOVERY' 면 비밀번호 재설정 링크로 들어온 것
+    const { data } = supabase.auth.onAuthStateChange((event) => setTimeout(() => cb(event), 0));
     return () => data.subscription.unsubscribe();
   },
 
