@@ -19,7 +19,7 @@ create table public.profiles (
 create table public.groups (
   id           uuid primary key default gen_random_uuid(),
   name         text not null check (char_length(name) between 1 and 30),
-  invite_code  text not null unique default upper(substr(md5(random()::text), 1, 6)),
+  invite_code  text not null unique default upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8)),
   owner_id     uuid not null references public.profiles(id),
   created_at   timestamptz not null default now()
 );
@@ -155,6 +155,8 @@ grant usage on schema public to anon, authenticated;
 grant select, insert, update on public.profiles, public.groups, public.group_members,
   public.missions, public.checkins, public.mission_topic_history to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
+revoke execute on function public.create_group(text), public.join_group(text),
+  public.is_group_member(uuid) from public, anon;
 grant execute on function public.create_group(text), public.join_group(text),
   public.is_group_member(uuid) to authenticated;
 
@@ -166,7 +168,16 @@ alter table public.missions      enable row level security;
 alter table public.checkins      enable row level security;
 alter table public.mission_topic_history enable row level security;
 
-create policy "프로필 조회" on public.profiles for select to authenticated using (true);
+create policy "같은 그룹 프로필만 조회" on public.profiles for select to authenticated
+  using (
+    id = auth.uid()
+    or exists (
+      select 1
+      from public.group_members a
+      join public.group_members b on a.group_id = b.group_id
+      where a.user_id = auth.uid() and b.user_id = profiles.id
+    )
+  );
 create policy "내 프로필 수정" on public.profiles for update to authenticated
   using (id = auth.uid()) with check (id = auth.uid());
 
@@ -202,8 +213,19 @@ on conflict do nothing;
 
 create policy "내 폴더에 사진 업로드" on storage.objects for insert to authenticated
   with check (bucket_id = 'checkin-photos' and (storage.foldername(name))[1] = auth.uid()::text);
-create policy "로그인 사용자는 사진 조회" on storage.objects for select to authenticated
-  using (bucket_id = 'checkin-photos');
+create policy "같은 그룹 사진만 조회" on storage.objects for select to authenticated
+  using (
+    bucket_id = 'checkin-photos'
+    and (
+      (storage.foldername(objects.name))[1] = auth.uid()::text
+      or exists (
+        select 1
+        from public.checkins c
+        join public.missions m on m.id = c.mission_id
+        where c.photo_path = objects.name and public.is_group_member(m.group_id)
+      )
+    )
+  );
 -- 인증 등록이 실패했을 때 방금 올린 사진을 지우기 위한 정책
 create policy "내 사진 삭제" on storage.objects for delete to authenticated
   using (bucket_id = 'checkin-photos' and (storage.foldername(name))[1] = auth.uid()::text);

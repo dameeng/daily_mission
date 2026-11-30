@@ -16,6 +16,9 @@ export const supabase = URL_ && KEY_ ? createClient(URL_, KEY_) : null;
 
 export class ApiError extends Error {}
 
+// 로그인 후 돌아올 주소. 배포 사이트에서는 https://dameeng.github.io/daily_mission/ 이 된다
+const appUrl = () => location.origin + import.meta.env.BASE_URL;
+
 /** Supabase 오류를 사용자에게 보여줄 한국어 메시지로 바꾼다 */
 function check({ data, error }) {
   if (!error) return data;
@@ -71,11 +74,11 @@ export const api = {
   signInWithEmail: async (email) => {
     const e = email.trim();
     if (!e.includes('@')) throw new ApiError('이메일 주소를 확인해 주세요');
-    check(await supabase.auth.signInWithOtp({ email: e, options: { emailRedirectTo: location.origin } }));
+    check(await supabase.auth.signInWithOtp({ email: e, options: { emailRedirectTo: appUrl() } }));
   },
 
   signInWithProvider: async (provider) => {
-    check(await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: location.origin } }));
+    check(await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: appUrl() } }));
   },
 
   /** 로그인 상태가 바뀌면 cb 호출. 해제 함수를 돌려준다 */

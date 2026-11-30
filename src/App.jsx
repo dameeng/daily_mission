@@ -193,7 +193,7 @@ function GroupPicker({ user, onPick, onLogout }) {
 
       <section className="card stack">
         <h3>초대코드로 참여</h3>
-        <input placeholder="6자리 코드" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={6} />
+        <input placeholder="초대코드" value={code} onChange={(e) => setCode(e.target.value.trim().toUpperCase())} maxLength={8} />
         <button className="btn" disabled={busy} onClick={() => go(async () => onPick(await api.joinGroup(user.id, code)))}>
           참여하기
         </button>

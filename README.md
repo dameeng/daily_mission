@@ -86,9 +86,20 @@ VITE_SUPABASE_ANON_KEY=복사한 anon 키
 - 사진 경로가 없는 인증, 같은 날 두 번째 인증은 DB가 거부합니다
 - 같은 달 두 번째 주제 변경은 트리거가 거부하고, 바뀌기 전 주제는 기록으로 남습니다
 - 같은 그룹 사람의 기록만 볼 수 있고, 인증은 수정·삭제할 수 없습니다
-- 사진은 비공개 저장소에 올라가고, 로그인한 사용자에게만 1시간짜리 주소로 보여줍니다
+- 사진은 비공개 저장소에 올라가고, **같은 그룹 사람에게만** 1시간짜리 주소로 보여줍니다
+- 닉네임도 같은 그룹 사람에게만 보입니다
+- 사진은 올리기 전에 다시 그려서 저장하므로, 사진 속 위치(GPS) 정보가 지워집니다
+- 이미 `schema.sql`을 실행한 프로젝트는 `supabase/security-update.sql`을 한 번 더 실행하세요
+
+## 배포 (GitHub Pages)
+사이트 주소: https://dameeng.github.io/daily_mission/
+
+- `master`에 올리면 `.github/workflows/deploy.yml`이 자동으로 빌드하고 배포합니다 (1~2분)
+- `deploy.yml`은 **깃허브 웹사이트에서만** 만들고 고치세요. 소스트리로 올리면 `workflow` 권한 오류가 납니다
+- 처음 한 번: 저장소 **Settings → Pages → Source**를 **GitHub Actions**로 설정
+- Supabase **Authentication → URL Configuration**의 Site URL과 Redirect URLs에 위 주소 추가
+- 배포 상태는 저장소의 **Actions** 탭에서 볼 수 있습니다
 
 ## 다음 단계
-- Vercel에 배포 (환경 변수 두 개를 Vercel 설정에도 넣기)
 - PWA 설정 (홈 화면에 추가)
 - 마감 전 미완료자 알림 (Supabase Edge Functions + 예약 작업)
