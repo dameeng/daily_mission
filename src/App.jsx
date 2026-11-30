@@ -566,6 +566,47 @@ function MissionTab({ user, group, mission, reload }) {
 }
 
 // ---------------------------------------------------------------------
+// 홈 화면에 앱으로 설치하는 방법 (PWA)
+// ---------------------------------------------------------------------
+const isStandalone = () =>
+  window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+function InstallGuide() {
+  const [prompt, setPrompt] = useState(null);
+  useEffect(() => {
+    // 안드로이드 크롬은 설치 창을 직접 띄울 수 있다
+    const onPrompt = (e) => { e.preventDefault(); setPrompt(e); };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+  }, []);
+
+  if (isStandalone()) return null; // 이미 앱으로 열었으면 안내하지 않는다
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+  return (
+    <section className="card stack">
+      <h3>📱 앱으로 설치하기</h3>
+      {prompt ? (
+        <button className="btn primary" onClick={() => { prompt.prompt(); setPrompt(null); }}>홈 화면에 설치</button>
+      ) : ios ? (
+        <div className="small install-steps">
+          <div>1. <b>Safari</b>로 이 페이지를 열어 주세요</div>
+          <div>2. 아래쪽 <b>공유 버튼(□↑)</b>을 누르세요</div>
+          <div>3. <b>홈 화면에 추가</b>를 누르세요</div>
+        </div>
+      ) : (
+        <div className="small install-steps">
+          <div>1. <b>크롬</b>으로 이 페이지를 열어 주세요</div>
+          <div>2. 오른쪽 위 <b>⋮ 메뉴</b>를 누르세요</div>
+          <div>3. <b>홈 화면에 추가</b> 또는 <b>앱 설치</b>를 누르세요</div>
+        </div>
+      )}
+      <p className="muted small">설치하면 주소창 없이 앱처럼 열려요. 새 기능은 자동으로 반영돼요.</p>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------
 // 탭 4: 설정
 // ---------------------------------------------------------------------
 function SettingsTab({ user, group, onLeaveGroup, onSwitchUser, onLogout }) {
@@ -592,6 +633,8 @@ function SettingsTab({ user, group, onLeaveGroup, onSwitchUser, onLogout }) {
         </div>
         <button className="btn" onClick={onLeaveGroup}>다른 그룹 보기</button>
       </section>
+
+      <InstallGuide />
 
       {IS_MOCK && <section className="card stack demo">
         <h3>🧪 프로토타입 도구</h3>

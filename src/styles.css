@@ -164,6 +164,13 @@ input:disabled { background: #f6f6f9; color: var(--muted); }
 .card.me .week { margin-top: 14px; }
 .hint-line { margin: -2px 0 6px; }
 
+.install-steps { display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
+
+/* 앱으로 열었을 때 아이폰 상단(노치) 영역 피하기 */
+@media (display-mode: standalone) {
+  .page, .center-screen { padding-top: calc(16px + env(safe-area-inset-top)); }
+}
+
 /* 친구 달력 */
 .friend-head { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; padding-right: 30px; }
 .friend-cal .stats div { background: var(--bg); }
