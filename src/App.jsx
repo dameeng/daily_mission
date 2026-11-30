@@ -30,6 +30,8 @@ function useAsync() {
   return { busy, error, setError, go };
 }
 
+const OwnerBadge = () => <span className="owner" title="방장">👑 방장</span>;
+
 function Avatar({ name }) {
   const hue = [...name].reduce((a, c) => a + c.charCodeAt(0), 0) % 360;
   return (
@@ -498,7 +500,9 @@ function TodayTab({ user, group, board, reload, goMission }) {
           <div key={b.user.id} className="member" onClick={() => setFriend(b)}>
             <Avatar name={b.user.nickname} />
             <div className="member-info">
-              <div className="name">{b.user.nickname} {b.streak > 0 && <span className="streak">🔥{b.streak}</span>}</div>
+              <div className="name">
+                {b.user.nickname}{b.user.id === group.ownerId && <OwnerBadge />} {b.streak > 0 && <span className="streak">🔥{b.streak}</span>}
+              </div>
               <div className="muted small">{b.mission ? b.mission.topic : '미션을 아직 안 정했어요'}</div>
               <WeekDots dates={b.dates} mission={b.mission} />
             </div>
@@ -566,7 +570,7 @@ function WeekDots({ dates, mission }) {
 // ---------------------------------------------------------------------
 // 달력: 날마다 했는지(사진) / 놓쳤는지(✕) 표시. 내 기록 탭과 친구 달력에서 같이 쓴다
 // ---------------------------------------------------------------------
-function MissionCalendar({ mission, ownerName }) {
+function MissionCalendar({ mission, ownerName, showList = false }) {
   const [checkins, setCheckins] = useState(null);
   const [month, setMonth] = useState(monthKST());
   const [viewing, setViewing] = useState(null);
@@ -645,6 +649,39 @@ function MissionCalendar({ mission, ownerName }) {
         <p className="muted small">미션 시작일: {start.replaceAll('-', '. ')}</p>
       </section>
 
+      {showList && (
+        <section className="card">
+          <h3>기록 {checkins.length}개</h3>
+          {checkins.length === 0 && <p className="muted">아직 인증한 기록이 없어요.</p>}
+          {[...checkins]
+            .sort((a, b) => b.checkDate.localeCompare(a.checkDate))
+            .map((c) => {
+              const [, cm, cd] = c.checkDate.split('-').map(Number);
+              const cs = checkinState(c);
+              return (
+                <div key={c.id} className="record-row clickable" onClick={() => setViewing(c)}>
+                  <div className="record-date">
+                    <b>{cm}.{cd}</b>
+                    <span>{dowOf(c.checkDate)}</span>
+                  </div>
+                  <PhotoPair c={c} />
+                  <div className="member-info">
+                    {cs === 'done' ? (
+                      <span className="badge ok">완료</span>
+                    ) : c.checkDate === today ? (
+                      <span className="badge run">🏃 진행 중</span>
+                    ) : (
+                      <span className="badge partial">△ 시작만 함</span>
+                    )}
+                    {durationText(c) && <div className="small">⏱ {durationText(c)}</div>}
+                    {c.memo && <div className="memo">“{c.memo}”</div>}
+                  </div>
+                </div>
+              );
+            })}
+        </section>
+      )}
+
       {viewing && (
         <PhotoViewer
           checkin={viewing}
@@ -681,7 +718,7 @@ function FriendCalendarModal({ item, onClose }) {
 // ---------------------------------------------------------------------
 // 탭: 모두 (그룹 달력) — 날짜를 고르면 그날 모두의 인증을 본다
 // ---------------------------------------------------------------------
-function GroupTab({ group, board }) {
+function GroupTab({ group, board, onPickPerson }) {
   const today = todayKST();
   const [month, setMonth] = useState(monthKST());
   const [selected, setSelected] = useState(today);
@@ -763,9 +800,11 @@ function GroupTab({ group, board }) {
             const badge = { pending: ['wait', '아직'], missed: ['miss', '놓침'], progress: ['run', '🏃 진행 중'], partial: ['partial', '△ 시작만 함'] }[st];
             return (
               <div key={x.user.id} className="day-row">
-                <Avatar name={x.user.nickname} />
-                <div className="member-info">
-                  <div className="name">{x.user.nickname}</div>
+                <div className="clickable" title="이 사람 기록 보기" onClick={() => onPickPerson?.(x.user.id)}>
+                  <Avatar name={x.user.nickname} />
+                </div>
+                <div className="member-info clickable" onClick={() => onPickPerson?.(x.user.id)}>
+                  <div className="name">{x.user.nickname}{x.user.id === group.ownerId && <OwnerBadge />}</div>
                   <div className="muted small">{x.mission.topic}</div>
                   {durationText(c) && <div className="small">⏱ {durationText(c)}</div>}
                   {c?.memo && <div className="memo">“{c.memo}”</div>}
@@ -798,8 +837,296 @@ function GroupTab({ group, board }) {
 // ---------------------------------------------------------------------
 // 탭 2: 내 기록 (달력)
 // ---------------------------------------------------------------------
-function RecordTab({ mission }) {
-  return <MissionCalendar mission={mission} />;
+/** 기록 탭: 모두 / 나 / 팀원을 골라서 그룹 달력 또는 그 사람의 달력·기록 목록을 본다 */
+function RecordsTab({ user, group, board }) {
+  const [who, setWho] = useState('all');
+  const others = board.filter((b) => b.user.id !== user.id);
+  const people = [board.find((b) => b.user.id === user.id), ...others].filter(Boolean);
+  const picked = who === 'all' ? null : board.find((b) => b.user.id === who);
+
+  return (
+    <>
+      <div className="chips who-chips">
+        <button className={`chip ${who === 'all' ? 'on' : ''}`} onClick={() => setWho('all')}>👥 모두</button>
+        {people.map((b) => (
+          <button key={b.user.id} className={`chip ${who === b.user.id ? 'on' : ''}`} onClick={() => setWho(b.user.id)}>
+            {b.user.id === user.id ? '나' : b.user.nickname}
+          </button>
+        ))}
+      </div>
+
+      {!picked && <GroupTab group={group} board={board} onPickPerson={setWho} />}
+      {picked && (
+        <>
+          <section className="card friend-head-card">
+            <Avatar name={picked.user.nickname} />
+            <div className="member-info">
+              <div className="name">
+                {picked.user.nickname}{picked.user.id === group.ownerId && <OwnerBadge />}
+                {picked.user.id === user.id && <span className="muted small"> (나)</span>}
+              </div>
+              <div className="muted small">
+                {picked.mission ? `${picked.mission.topic} · ${PHOTO_MODE_LABEL[picked.mission.photoMode || 'single']}` : '미션을 아직 안 정했어요'}
+              </div>
+            </div>
+          </section>
+          {picked.mission ? (
+            <MissionCalendar key={picked.mission.id} mission={picked.mission} ownerName={picked.user.nickname} showList />
+          ) : (
+            <section className="card"><p className="muted">미션을 정하면 기록이 생겨요.</p></section>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------
+// 탭: 벌칙 (벌칙 목록 + 룰렛 + 결과 기록)
+// ---------------------------------------------------------------------
+const WHEEL_COLORS = ['#F5C4B3', '#CECBF6', '#9FE1CB', '#FAC775', '#B5D4F4', '#F4C0D1', '#C0DD97', '#D3D1C7'];
+const SPIN_MS = 3400;
+const MODE_LABEL = { weighted: '놓친 만큼 칸 차지', most: '가장 많이 놓친 사람만' };
+
+/** 칸 크기가 weight 에 비례하는 룰렛 원판. rotation 만큼 시계 방향으로 돌아 있다 */
+function Wheel({ items, rotation, spinning }) {
+  const total = items.reduce((s, it) => s + it.weight, 0) || 1;
+  const cx = 110, cy = 110, r = 100;
+  const pt = (deg, rad = r) => {
+    const a = (deg * Math.PI) / 180;
+    return [cx + rad * Math.sin(a), cy - rad * Math.cos(a)];
+  };
+  let acc = 0;
+  return (
+    <div className="wheel-wrap">
+      <div className="wheel-pointer" />
+      <svg
+        viewBox="0 0 220 220"
+        className="wheel"
+        style={{ transform: `rotate(${rotation}deg)`, transition: spinning ? `transform ${SPIN_MS}ms cubic-bezier(.15,.7,.2,1)` : 'none' }}
+      >
+        {items.length === 0 && <circle cx={cx} cy={cy} r={r} fill="#f1f0f6" />}
+        {items.map((it, i) => {
+          const a0 = (acc / total) * 360;
+          acc += it.weight;
+          const a1 = (acc / total) * 360;
+          const mid = (a0 + a1) / 2;
+          const [lx, ly] = pt(mid, r * 0.62);
+          const color = WHEEL_COLORS[i % WHEEL_COLORS.length];
+          const chars = [...it.label]; // 이모지를 한 글자로 센다
+          const label = chars.length > 8 ? `${chars.slice(0, 7).join('')}…` : it.label;
+          return (
+            <g key={i}>
+              {items.length === 1 ? (
+                <circle cx={cx} cy={cy} r={r} fill={color} />
+              ) : (
+                <path
+                  d={`M${cx} ${cy} L${pt(a0).join(' ')} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${pt(a1).join(' ')} Z`}
+                  fill={color}
+                  stroke="#fff"
+                  strokeWidth="2"
+                />
+              )}
+              <text x={lx} y={ly} textAnchor="middle" dominantBaseline="middle" transform={`rotate(${mid} ${lx} ${ly})`} className="wheel-label">
+                {label}
+              </text>
+            </g>
+          );
+        })}
+        <circle cx={cx} cy={cy} r="14" fill="#fff" stroke="#e0def0" />
+      </svg>
+    </div>
+  );
+}
+
+/** index 번째 칸이 위쪽 화살표에 오도록 하는 다음 회전 각도 */
+function rotationFor(items, index, current) {
+  const total = items.reduce((s, it) => s + it.weight, 0) || 1;
+  const before = items.slice(0, index).reduce((s, it) => s + it.weight, 0);
+  const size = (items[index].weight / total) * 360;
+  const target = (before / total) * 360 + size * (0.25 + Math.random() * 0.5); // 칸 안쪽 아무 곳
+  const base = current - (current % 360) + 360 * 6;
+  return base + (360 - target);
+}
+
+function PenaltyTab({ user, group }) {
+  const isOwner = group.ownerId === user.id;
+  const yesterday = addDays(todayKST(), -1);
+  const [penalties, setPenalties] = useState([]);
+  const [title, setTitle] = useState('');
+  const [start, setStart] = useState(addDays(yesterday, -6));
+  const [end, setEnd] = useState(yesterday);
+  const [mode, setMode] = useState('weighted');
+  const [counts, setCounts] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [phase, setPhase] = useState('idle'); // idle → person → penalty → done
+  const [result, setResult] = useState(null);
+  const [personRot, setPersonRot] = useState(0);
+  const [penaltyRot, setPenaltyRot] = useState(0);
+  const list = useAsync();
+  const spin = useAsync();
+
+  const loadPenalties = useCallback(() => api.penalties(group.id).then(setPenalties), [group.id]);
+  const loadHistory = useCallback(() => api.rouletteHistory(group.id).then(setHistory), [group.id]);
+  useEffect(() => { loadPenalties(); loadHistory(); }, [loadPenalties, loadHistory]);
+  useEffect(() => {
+    setCounts(null);
+    api.missedCounts(group.id, start, end).then(setCounts).catch((e) => { setCounts([]); spin.setError(e.message); });
+  }, [group.id, start, end]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const max = Math.max(0, ...(counts || []).map((c) => c.missed));
+  const personItems = (counts || [])
+    .filter((c) => c.missed > 0 && (mode !== 'most' || c.missed === max))
+    .map((c) => ({ id: c.userId, label: c.name, weight: mode === 'most' ? 1 : c.missed, missed: c.missed }));
+  const totalWeight = personItems.reduce((s, it) => s + it.weight, 0);
+  const penaltyItems = penalties.map((p) => ({ id: p.id, label: p.title, weight: 1 }));
+  const spinning = phase === 'person' || phase === 'penalty';
+
+  const add = (e) => {
+    e.preventDefault();
+    list.go(async () => { await api.addPenalty(user.id, group.id, title); setTitle(''); await loadPenalties(); });
+  };
+  const remove = (p) =>
+    list.go(async () => {
+      if (!confirm(`'${p.title}' 벌칙을 지울까요?`)) return;
+      await api.deletePenalty(user.id, p.id);
+      await loadPenalties();
+    });
+
+  const run = () =>
+    spin.go(async () => {
+      setResult(null);
+      const res = await api.spinRoulette(user.id, group.id, start, end, mode);
+      setResult(res);
+      if (!res.loserId) { setPhase('done'); loadHistory(); return; } // 모두 성공
+      // 서버가 뽑은 사람이 걸리도록 원판을 돌린다
+      const pIdx = Math.max(0, personItems.findIndex((it) => it.id === res.loserId));
+      setPhase('person');
+      setPersonRot((cur) => rotationFor(personItems, pIdx, cur));
+      await new Promise((r) => setTimeout(r, SPIN_MS + 400));
+      const qIdx = Math.max(0, penaltyItems.findIndex((it) => it.label === res.penaltyTitle));
+      setPhase('penalty');
+      setPenaltyRot((cur) => rotationFor(penaltyItems, qIdx, cur));
+      await new Promise((r) => setTimeout(r, SPIN_MS + 400));
+      setPhase('done');
+      loadHistory();
+    });
+
+  const fmt = (d) => { const [, mm, dd] = d.split('-').map(Number); return `${mm}.${dd}`; };
+
+  return (
+    <>
+      <section className="card stack">
+        <h3>🎰 벌칙 룰렛</h3>
+        <div className="period">
+          <label>
+            <span className="field-label">시작</span>
+            <input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} disabled={spinning} />
+          </label>
+          <span className="muted">~</span>
+          <label>
+            <span className="field-label">끝</span>
+            <input type="date" value={end} min={start} max={todayKST()} onChange={(e) => setEnd(e.target.value)} disabled={spinning} />
+          </label>
+        </div>
+        <p className="muted small">오늘은 아직 안 끝나서 빼고, 어제까지 놓친 날을 세요.</p>
+
+        <div className="mode-pick">
+          {['weighted', 'most'].map((m) => (
+            <button key={m} type="button" className={`mode ${mode === m ? 'on' : ''}`} disabled={spinning} onClick={() => setMode(m)}>
+              <b>{MODE_LABEL[m]}</b>
+              <span>{m === 'weighted' ? '놓친 사람 모두 후보. 많이 놓칠수록 칸이 커져요' : '가장 많이 놓친 사람만 후보 (동점이면 같은 확률)'}</span>
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <h4>이 기간 놓친 횟수</h4>
+          {!counts && <p className="muted small">계산 중…</p>}
+          {counts && counts.length === 0 && <p className="muted small">미션을 정한 멤버가 없어요.</p>}
+          {counts?.map((c) => {
+            const item = personItems.find((it) => it.id === c.userId);
+            return (
+              <div key={c.userId} className={`count-row ${item ? '' : 'out'}`}>
+                <span className="count-name">{c.name}</span>
+                <div className="count-bar"><div style={{ width: `${max ? (c.missed / max) * 100 : 0}%` }} /></div>
+                <span className="count-num">{c.missed}번</span>
+                <span className="count-pct">{item ? `${Math.round((item.weight / totalWeight) * 100)}%` : '-'}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        {counts && personItems.length === 0 ? (
+          <div className="all-success">🎉 이 기간에는 모두 성공했어요!</div>
+        ) : (
+          <div className="wheels">
+            <div>
+              <div className="wheel-title">① 걸릴 사람</div>
+              <Wheel items={personItems} rotation={personRot} spinning={phase === 'person'} />
+            </div>
+            <div>
+              <div className="wheel-title">② 벌칙</div>
+              <Wheel items={penaltyItems} rotation={penaltyRot} spinning={phase === 'penalty'} />
+            </div>
+          </div>
+        )}
+
+        {phase === 'done' && result && (
+          <div className={`roulette-result ${result.loserId ? '' : 'success'}`}>
+            {result.loserId ? (
+              <>
+                <div className="big">🎯 {result.loserName}</div>
+                <div className="big">{result.penaltyTitle}</div>
+              </>
+            ) : (
+              <div className="big">🎉 모두 성공!</div>
+            )}
+            <div className="muted small">{fmt(result.periodStart)} ~ {fmt(result.periodEnd)} · {MODE_LABEL[result.mode]}</div>
+          </div>
+        )}
+
+        {isOwner ? (
+          <button className="btn primary big" disabled={spin.busy || spinning || !counts} onClick={run}>
+            {spinning ? '돌리는 중…' : counts && personItems.length === 0 ? '모두 성공으로 기록하기' : '룰렛 돌리기'}
+          </button>
+        ) : (
+          <div className="notice">룰렛은 <b>방장</b>만 돌릴 수 있어요. 결과는 아래 기록에 남아요.</div>
+        )}
+        {spin.error && <div className="error">{spin.error}</div>}
+      </section>
+
+      <section className="card stack">
+        <h3>벌칙 목록 {penalties.length}개</h3>
+        <p className="muted small">멤버 누구나 추가하고 지울 수 있어요.</p>
+        {penalties.map((p) => (
+          <div key={p.id} className="penalty-row">
+            <span>{p.title}</span>
+            <button className="link small" disabled={list.busy || spinning} onClick={() => remove(p)} aria-label="벌칙 지우기">✕</button>
+          </div>
+        ))}
+        <form onSubmit={add} className="penalty-add">
+          <input placeholder="예) ☕ 커피 사기" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={30} />
+          <button className="btn" disabled={list.busy || !title.trim()}>추가</button>
+        </form>
+        {list.error && <div className="error">{list.error}</div>}
+      </section>
+
+      <section className="card">
+        <h3>지난 결과</h3>
+        {history.length === 0 && <p className="muted">아직 돌린 적이 없어요.</p>}
+        {history.map((h) => (
+          <div key={h.id} className="history-row">
+            <div>
+              <div className="name">{h.loserId || h.loserName ? `${h.loserName} · ${h.penaltyTitle}` : '🎉 모두 성공'}</div>
+              <div className="muted small">{fmt(h.periodStart)} ~ {fmt(h.periodEnd)} · {MODE_LABEL[h.mode]}</div>
+            </div>
+            <span className="muted small">{h.createdAt.slice(5, 10).replace('-', '.')}</span>
+          </div>
+        ))}
+      </section>
+    </>
+  );
 }
 
 // ---------------------------------------------------------------------
@@ -939,10 +1266,25 @@ function InstallGuide() {
 // ---------------------------------------------------------------------
 // 탭 4: 설정
 // ---------------------------------------------------------------------
-function SettingsTab({ user, group, onLeaveGroup, onLeft, onSwitchUser, onLogout, onDeleted }) {
+function SettingsTab({ user, group, board, reload, onGroupChange, onLeaveGroup, onLeft, onSwitchUser, onLogout, onDeleted }) {
   const [users, setUsers] = useState([]);
   const [copied, setCopied] = useState(false);
   const { busy, error, go } = useAsync();
+  const isOwner = group.ownerId === user.id;
+  const members = useAsync(); // 멤버 관리 오류는 멤버 목록 아래에 따로 보여준다
+
+  const kick = (m) =>
+    members.go(async () => {
+      if (!confirm(`${m.user.nickname}님을 그룹에서 내보낼까요?\n이 그룹의 ${m.user.nickname}님 미션과 인증 기록이 모두 지워져요.`)) return;
+      await api.kickMember(user.id, group.id, m.user.id);
+      reload();
+    });
+
+  const transfer = (m) =>
+    members.go(async () => {
+      if (!confirm(`${m.user.nickname}님에게 방장을 넘길까요?\n넘기면 나는 일반 멤버가 돼요.`)) return;
+      onGroupChange(await api.transferOwner(user.id, group.id, m.user.id));
+    });
   useEffect(() => { if (IS_MOCK) api.listUsers().then(setUsers); }, []);
 
   const leave = () =>
@@ -978,6 +1320,30 @@ function SettingsTab({ user, group, onLeaveGroup, onLeft, onSwitchUser, onLogout
           <button className="btn small" onClick={copy}>{copied ? '복사됨' : '복사'}</button>
         </div>
         <button className="btn" onClick={onLeaveGroup}>다른 그룹 보기</button>
+      </section>
+
+      <section className="card">
+        <h3>멤버 {board.length}명</h3>
+        {isOwner && <p className="muted small hint-line">방장은 멤버를 내보내거나 방장을 넘길 수 있어요</p>}
+        {board.map((m) => (
+          <div key={m.user.id} className="member-row">
+            <Avatar name={m.user.nickname} />
+            <div className="member-info">
+              <div className="name">
+                {m.user.nickname}{m.user.id === group.ownerId && <OwnerBadge />}
+                {m.user.id === user.id && <span className="muted small"> (나)</span>}
+              </div>
+              <div className="muted small">{m.mission ? m.mission.topic : '미션 없음'}</div>
+            </div>
+            {isOwner && m.user.id !== user.id && (
+              <div className="member-actions">
+                <button className="btn small" disabled={members.busy} onClick={() => transfer(m)}>방장 넘기기</button>
+                <button className="btn small danger" disabled={members.busy} onClick={() => kick(m)}>내보내기</button>
+              </div>
+            )}
+          </div>
+        ))}
+        {members.error && <div className="error">{members.error}</div>}
       </section>
 
       <InstallGuide />
@@ -1016,16 +1382,21 @@ function SettingsTab({ user, group, onLeaveGroup, onLeft, onSwitchUser, onLogout
 // ---------------------------------------------------------------------
 const TABS = [
   { id: 'today', label: '오늘', icon: '🏠' },
-  { id: 'group', label: '모두', icon: '👥' },
-  { id: 'record', label: '내 기록', icon: '📅' },
+  { id: 'records', label: '기록', icon: '📅' },
+  { id: 'penalty', label: '벌칙', icon: '🎰' },
   { id: 'mission', label: '내 미션', icon: '🎯' },
   { id: 'settings', label: '설정', icon: '⚙️' },
 ];
 
-function GroupHome({ user, group, onLeaveGroup, onSwitchUser, onLogout, onDeleted }) {
+function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onLogout, onDeleted }) {
   const [tab, setTab] = useState('today');
   const [board, setBoard] = useState(null);
-  const reload = useCallback(() => api.board(group.id).then(setBoard), [group.id]);
+  const reload = useCallback(async () => {
+    // 현황과 그룹 정보(방장이 바뀌었을 수 있음)를 같이 새로 불러온다
+    const [b, g] = await Promise.all([api.board(group.id), api.getGroup(group.id)]);
+    setBoard(b);
+    if (g && g.ownerId !== group.ownerId) onGroupChange(g);
+  }, [group.id, group.ownerId, onGroupChange]);
   useEffect(() => {
     reload();
     // 앱으로 돌아올 때마다 친구들 인증 현황을 새로 불러온다
@@ -1033,8 +1404,16 @@ function GroupHome({ user, group, onLeaveGroup, onSwitchUser, onLogout, onDelete
     return () => window.removeEventListener('focus', reload);
   }, [reload]);
 
-  if (!board) return <div className="center-screen muted">불러오는 중…</div>;
-  const me = board.find((b) => b.user.id === user.id);
+  const me = board?.find((b) => b.user.id === user.id);
+  // 방장이 나를 내보냈으면 그룹 목록으로 돌아간다
+  useEffect(() => {
+    if (board && !me) {
+      alert(`'${group.name}' 그룹에서 나가졌어요.`);
+      onLeaveGroup();
+    }
+  }, [board, me, group.name, onLeaveGroup]);
+
+  if (!board || !me) return <div className="center-screen muted">불러오는 중…</div>;
 
   return (
     <div className="page with-tabs">
@@ -1044,13 +1423,16 @@ function GroupHome({ user, group, onLeaveGroup, onSwitchUser, onLogout, onDelete
       </header>
 
       {tab === 'today' && <TodayTab user={user} group={group} board={board} reload={reload} goMission={() => setTab('mission')} />}
-      {tab === 'group' && <GroupTab group={group} board={board} />}
-      {tab === 'record' && <RecordTab mission={me?.mission} />}
+      {tab === 'records' && <RecordsTab user={user} group={group} board={board} />}
+      {tab === 'penalty' && <PenaltyTab user={user} group={group} board={board} />}
       {tab === 'mission' && <MissionTab user={user} group={group} mission={me?.mission} reload={reload} />}
       {tab === 'settings' && (
         <SettingsTab
           user={user}
           group={group}
+          board={board}
+          reload={reload}
+          onGroupChange={onGroupChange}
           onLeaveGroup={onLeaveGroup}
           onLeft={onLeaveGroup}
           onSwitchUser={onSwitchUser}
@@ -1086,6 +1468,7 @@ export default function App() {
   }, []);
 
   const logout = async () => { await api.logout(); setGroup(null); setUser(null); };
+  const leaveToPicker = useCallback(() => setGroup(null), []);
   const switchUser = async (u) => {
     const nu = await api.login(u.nickname);
     const groups = await api.myGroups(nu.id);
@@ -1103,7 +1486,8 @@ export default function App() {
       key={`${user.id}-${group.id}`}
       user={user}
       group={group}
-      onLeaveGroup={() => setGroup(null)}
+      onGroupChange={setGroup}
+      onLeaveGroup={leaveToPicker}
       onSwitchUser={switchUser}
       onLogout={logout}
       onDeleted={() => { setGroup(null); setUser(null); }}

@@ -74,6 +74,20 @@ const toCheckin = (c, urls) => ({
   createdAt: c.created_at,
 });
 
+const toResult = (r) => ({
+  id: r.id,
+  groupId: r.group_id,
+  periodStart: r.period_start,
+  periodEnd: r.period_end,
+  mode: r.mode,
+  loserId: r.loser_id,
+  loserName: r.loser_name,
+  penaltyTitle: r.penalty_title,
+  candidates: (r.candidates || []).map((c) => ({ userId: c.user_id, name: c.name, missed: c.missed, weight: c.weight })),
+  spunBy: r.spun_by,
+  createdAt: r.created_at,
+});
+
 /** 사진을 저장소에 올리고 경로를 돌려준다 */
 async function uploadPhoto(photo, suffix) {
   if (!photo || !photo.startsWith('data:image')) throw new ApiError('인증 사진은 필수예요');
@@ -293,6 +307,58 @@ export const api = {
   /** 그룹 나가기: 그 그룹의 내 미션과 기록이 지워진다 */
   leaveGroup: async (_userId, groupId) => {
     check(await supabase.rpc('leave_group', { p_group: groupId }));
+  },
+
+  /** 방장이 멤버 내보내기 (그 멤버의 이 그룹 기록도 지워진다) */
+  kickMember: async (_userId, groupId, targetId) => {
+    check(await supabase.rpc('kick_member', { p_group: groupId, p_user: targetId }));
+  },
+
+  /** 방장 넘기기 */
+  transferOwner: async (_userId, groupId, targetId) => {
+    return toGroup(check(await supabase.rpc('transfer_owner', { p_group: groupId, p_user: targetId })));
+  },
+
+  // ----- 벌칙 룰렛 -----
+  penalties: async (groupId) => {
+    const rows = check(await supabase.from('penalties').select('*').eq('group_id', groupId).order('created_at'));
+    return rows.map((p) => ({ id: p.id, groupId: p.group_id, title: p.title, createdBy: p.created_by, createdAt: p.created_at }));
+  },
+
+  addPenalty: async (userId, groupId, title) => {
+    const t = title.trim();
+    if (!t) throw new ApiError('벌칙을 입력해 주세요');
+    if (t.length > 30) throw new ApiError('벌칙은 30자 이하로 해 주세요');
+    check(await supabase.from('penalties').insert({ group_id: groupId, title: t, created_by: userId }));
+  },
+
+  deletePenalty: async (_userId, penaltyId) => {
+    check(await supabase.from('penalties').delete().eq('id', penaltyId));
+  },
+
+  /** 기간 안에서 멤버별 놓친 날 수 (서버가 계산) */
+  missedCounts: async (groupId, start, end) => {
+    const rows = check(await supabase.rpc('missed_counts', { p_group: groupId, p_start: start, p_end: end }));
+    return rows.map((r) => ({ userId: r.user_id, name: r.nickname, missed: r.missed }));
+  },
+
+  /** 룰렛 돌리기 (방장만). 사람과 벌칙은 서버가 무작위로 뽑는다 */
+  spinRoulette: async (_userId, groupId, start, end, mode) => {
+    const r = check(await supabase.rpc('spin_roulette', { p_group: groupId, p_start: start, p_end: end, p_mode: mode }));
+    return toResult(r);
+  },
+
+  rouletteHistory: async (groupId) => {
+    const rows = check(
+      await supabase.from('roulette_results').select('*').eq('group_id', groupId).order('created_at', { ascending: false }).limit(30)
+    );
+    return rows.map(toResult);
+  },
+
+  /** 그룹 정보 다시 불러오기 (방장이 바뀌었을 때) */
+  getGroup: async (groupId) => {
+    const g = check(await supabase.from('groups').select('*').eq('id', groupId).maybeSingle());
+    return g ? toGroup(g) : null;
   },
 
   /** 회원 탈퇴: 내 사진 파일을 지우고, 계정과 모든 기록을 지운다 */

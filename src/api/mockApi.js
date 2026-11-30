@@ -5,18 +5,18 @@
 // 규칙(자정 마감, 사진 필수, 월 1회 주제 변경)은 supabase/schema.sql 과 동일하게 검사한다.
 // ※ 실제 서비스에서는 서버가 검사하므로 기기 시계를 바꿔도 우회할 수 없다.
 // =====================================================================
-import { todayKST, addDays, calcStreak } from '../lib/date';
+import { todayKST, addDays, calcStreak, kstDate } from '../lib/date';
 import { placeholderPhoto } from '../lib/image';
 import { topicChangeStatus } from './rules';
 
 const KEY = 'daily-mission-db-v1';
-const empty = () => ({ users: [], groups: [], members: [], missions: [], checkins: [], session: null });
+const empty = () => ({ users: [], groups: [], members: [], missions: [], checkins: [], penalties: [], results: [], session: null });
 
 export class ApiError extends Error {}
 
 function load() {
   try {
-    return JSON.parse(localStorage.getItem(KEY)) || empty();
+    return { ...empty(), ...(JSON.parse(localStorage.getItem(KEY)) || {}) };
   } catch {
     return empty();
   }
@@ -63,6 +63,34 @@ function myMissionOrThrow(db, userId, missionId) {
 }
 function checkPhoto(photo) {
   if (!photo || !photo.startsWith('data:image')) throw new ApiError('인증 사진은 필수예요');
+}
+/** 서버 missed_counts 함수와 같은 계산: 미션 시작일 이후 ~ 어제까지 중 완료 못 한 날 수 */
+function mockMissedCounts(db, groupId, start, end) {
+  if (!start || !end || start > end) throw new ApiError('기간을 다시 골라 주세요');
+  const yesterday = addDays(todayKST(), -1);
+  return db.members
+    .filter((m) => m.groupId === groupId)
+    .map((m) => {
+      const mission = db.missions.find((x) => x.groupId === groupId && x.userId === m.userId);
+      if (!mission) return null;
+      const user = db.users.find((u) => u.id === m.userId);
+      const done = new Set(db.checkins.filter((c) => c.missionId === mission.id && c.photo).map((c) => c.checkDate));
+      const missionStart = kstDate(new Date(mission.createdAt));
+      let d = start > missionStart ? start : missionStart;
+      const last = end < yesterday ? end : yesterday;
+      let missed = 0;
+      while (d <= last) { if (!done.has(d)) missed++; d = addDays(d, 1); }
+      return { userId: m.userId, name: user.nickname, missed };
+    })
+    .filter(Boolean);
+}
+
+/** userId 가 방장인 그룹은 가장 먼저 들어온 남은 멤버에게 방장을 넘긴다 */
+function passOwnership(db, userId) {
+  for (const g of db.groups.filter((x) => x.ownerId === userId)) {
+    const next = db.members.find((m) => m.groupId === g.id && m.userId !== userId);
+    if (next) g.ownerId = next.userId;
+  }
 }
 function checkMemo(memo) {
   if (memo.length > 100) throw new ApiError('메모는 100자 이하로 해 주세요');
@@ -237,7 +265,83 @@ export const api = {
       db.missions = db.missions.filter((m) => !mine.includes(m.id));
       db.members = db.members.filter((m) => !(m.groupId === groupId && m.userId === userId));
       if (!db.members.some((m) => m.groupId === groupId)) db.groups = db.groups.filter((g) => g.id !== groupId);
+      else passOwnership(db, userId);
     }),
+
+  /** 방장이 멤버 내보내기: 그 멤버의 이 그룹 미션과 기록도 지운다 */
+  kickMember: (userId, groupId, targetId) =>
+    run((db) => {
+      const g = db.groups.find((x) => x.id === groupId);
+      if (!g || g.ownerId !== userId) throw new ApiError('방장만 멤버를 내보낼 수 있어요');
+      if (targetId === userId) throw new ApiError('나 자신은 내보낼 수 없어요. 그룹 나가기를 이용해 주세요');
+      const mine = db.missions.filter((m) => m.groupId === groupId && m.userId === targetId).map((m) => m.id);
+      db.checkins = db.checkins.filter((c) => !mine.includes(c.missionId));
+      db.missions = db.missions.filter((m) => !mine.includes(m.id));
+      db.members = db.members.filter((m) => !(m.groupId === groupId && m.userId === targetId));
+    }),
+
+  /** 방장 넘기기 */
+  transferOwner: (userId, groupId, targetId) =>
+    run((db) => {
+      const g = db.groups.find((x) => x.id === groupId);
+      if (!g || g.ownerId !== userId) throw new ApiError('방장만 방장을 넘길 수 있어요');
+      if (!db.members.some((m) => m.groupId === groupId && m.userId === targetId)) throw new ApiError('이 그룹의 멤버에게만 넘길 수 있어요');
+      g.ownerId = targetId;
+      return g;
+    }),
+
+  // ----- 벌칙 룰렛 -----
+  penalties: (groupId) => run((db) => db.penalties.filter((p) => p.groupId === groupId), false),
+
+  addPenalty: (userId, groupId, title) =>
+    run((db) => {
+      const t = title.trim();
+      if (!t) throw new ApiError('벌칙을 입력해 주세요');
+      if (t.length > 30) throw new ApiError('벌칙은 30자 이하로 해 주세요');
+      const p = { id: uid(), groupId, title: t, createdBy: userId, createdAt: new Date().toISOString() };
+      db.penalties.push(p);
+      return p;
+    }),
+
+  deletePenalty: (_userId, penaltyId) =>
+    run((db) => { db.penalties = db.penalties.filter((p) => p.id !== penaltyId); }),
+
+  /** 기간 안에서 멤버별 놓친 날 수 (미션 시작일 이후, 어제까지) */
+  missedCounts: (groupId, start, end) =>
+    run((db) => mockMissedCounts(db, groupId, start, end), false),
+
+  /** 룰렛 돌리기 (방장만): 사람을 뽑고 벌칙을 뽑아 기록 */
+  spinRoulette: (userId, groupId, start, end, mode) =>
+    run((db) => {
+      const g = db.groups.find((x) => x.id === groupId);
+      if (!g || g.ownerId !== userId) throw new ApiError('룰렛은 방장만 돌릴 수 있어요');
+      const cands = mockMissedCounts(db, groupId, start, end);
+      const max = Math.max(0, ...cands.map((c) => c.missed));
+      const base = { id: uid(), groupId, periodStart: start, periodEnd: end, mode, spunBy: userId, createdAt: new Date().toISOString() };
+      if (max === 0) {
+        const r = { ...base, loserId: null, loserName: null, penaltyTitle: null, candidates: cands };
+        db.results.push(r);
+        return r;   // 모두 성공
+      }
+      const pens = db.penalties.filter((p) => p.groupId === groupId);
+      if (pens.length === 0) throw new ApiError('벌칙을 먼저 하나 이상 등록해 주세요');
+      const pool = cands
+        .filter((c) => c.missed > 0 && (mode !== 'most' || c.missed === max))
+        .map((c) => ({ ...c, weight: mode === 'most' ? 1 : c.missed }));
+      const total = pool.reduce((s, c) => s + c.weight, 0);
+      let r = Math.floor(Math.random() * total);
+      const pick = pool.find((c) => (r -= c.weight) < 0);
+      const pen = pens[Math.floor(Math.random() * pens.length)];
+      const result = { ...base, loserId: pick.userId, loserName: pick.name, penaltyTitle: pen.title, candidates: pool };
+      db.results.push(result);
+      return result;
+    }),
+
+  rouletteHistory: (groupId) =>
+    run((db) => db.results.filter((r) => r.groupId === groupId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)), false),
+
+  /** 그룹 정보 다시 불러오기 (방장이 바뀌었을 때) */
+  getGroup: (groupId) => run((db) => db.groups.find((g) => g.id === groupId) || null, false),
 
   /** 회원 탈퇴: 내 기록을 모두 지운다 */
   deleteAccount: (userId) =>
@@ -248,6 +352,7 @@ export const api = {
       db.missions = db.missions.filter((m) => m.userId !== userId);
       db.members = db.members.filter((m) => m.userId !== userId);
       db.groups = db.groups.filter((g) => !groupIds.includes(g.id) || db.members.some((m) => m.groupId === g.id));
+      passOwnership(db, userId);
       db.users = db.users.filter((u) => u.id !== userId);
       db.session = null;
     }),
@@ -268,6 +373,9 @@ export const api = {
       const g = { id: uid(), name: '갓생 크루', inviteCode: makeCode(db), ownerId: userId, createdAt: new Date().toISOString() };
       db.groups.push(g);
       db.members.push({ groupId: g.id, userId, joinedAt: new Date().toISOString() });
+      for (const title of ['☕ 커피 사기', '🍗 치킨 쏘기', '🧹 청소 당번', '🎤 노래 한 곡']) {
+        db.penalties.push({ id: uid(), groupId: g.id, title, createdBy: userId, createdAt: new Date().toISOString() });
+      }
       const friends = [
         { nickname: '민지', topic: '물 2L 마시기', color: '#0984e3', emoji: '💧', rate: 0.9, today: true },
         { nickname: '준호', topic: '헬스장 가기', color: '#d63031', emoji: '💪', rate: 0.7, today: false, startEnd: true },

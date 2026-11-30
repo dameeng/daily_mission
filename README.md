@@ -48,7 +48,8 @@ src/
   api/rules.js          주제 변경 가능 여부 (화면 표시용)
   lib/date.js           한국 시간 날짜 계산, 연속 일수
   lib/image.js          사진 압축
-supabase/schema.sql     DB (테이블, 규칙 트리거, 보안 정책, 사진 저장소)
+supabase/schema.sql     DB 전체 최신본 (새 프로젝트는 이것 하나만 실행)
+supabase/migrations/    이미 쓰는 프로젝트용 업데이트 기록 (001, 002, 003 …)
 ```
 
 ## Supabase 연결하기
@@ -94,7 +95,7 @@ VITE_SUPABASE_ANON_KEY=복사한 anon 키
 - 사진은 비공개 저장소에 올라가고, **같은 그룹 사람에게만** 1시간짜리 주소로 보여줍니다
 - 닉네임도 같은 그룹 사람에게만 보입니다
 - 사진은 올리기 전에 다시 그려서 저장하므로, 사진 속 위치(GPS) 정보가 지워집니다
-- 이미 `schema.sql`을 실행한 프로젝트는 `supabase/security-update.sql`을 한 번 더 실행하세요
+- 이미 쓰고 있는 프로젝트는 `supabase/migrations/`에서 아직 실행하지 않은 번호만 순서대로 실행하세요
 
 ## 배포 (GitHub Pages)
 사이트 주소: https://dameeng.github.io/daily_mission/
