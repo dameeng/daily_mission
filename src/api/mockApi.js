@@ -53,6 +53,21 @@ function makeCode(db) {
   return code;
 }
 
+const PHOTO_MODES = ['single', 'start_end'];
+const MIN_DURATION_MS = 10 * 60e3; // 시작·끝 사이 최소 10분
+
+function myMissionOrThrow(db, userId, missionId) {
+  const m = db.missions.find((x) => x.id === missionId);
+  if (!m || m.userId !== userId) throw new ApiError('내 미션에만 인증할 수 있어요');
+  return m;
+}
+function checkPhoto(photo) {
+  if (!photo || !photo.startsWith('data:image')) throw new ApiError('인증 사진은 필수예요');
+}
+function checkMemo(memo) {
+  if (memo.length > 100) throw new ApiError('메모는 100자 이하로 해 주세요');
+}
+
 export const api = {
   mode: 'mock',
 
@@ -126,7 +141,8 @@ export const api = {
         .map((m) => {
           const user = db.users.find((u) => u.id === m.userId);
           const mission = db.missions.find((x) => x.groupId === groupId && x.userId === m.userId) || null;
-          const dates = mission ? db.checkins.filter((c) => c.missionId === mission.id).map((c) => c.checkDate) : [];
+          // 완료한 날만 (시작만 한 날은 빼서 연속 기록이 끊기게)
+          const dates = mission ? db.checkins.filter((c) => c.missionId === mission.id && c.photo).map((c) => c.checkDate) : [];
           const todayCheckin = mission
             ? db.checkins.find((c) => c.missionId === mission.id && c.checkDate === today) || null
             : null;
@@ -137,44 +153,111 @@ export const api = {
   myMission: (userId, groupId) =>
     run((db) => db.missions.find((x) => x.groupId === groupId && x.userId === userId) || null, false),
 
-  /** 미션 만들기 또는 주제 변경 (변경은 달력 기준 한 달에 한 번) */
-  setTopic: (userId, groupId, topic) =>
+  /** 미션 만들기, 또는 주제·인증 방식 변경 (변경은 달력 기준 한 달에 한 번) */
+  setTopic: (userId, groupId, topic, photoMode = 'single') =>
     run((db) => {
       const t = topic.trim();
       if (!t) throw new ApiError('미션 주제를 입력해 주세요');
       if (t.length > 50) throw new ApiError('주제는 50자 이하로 해 주세요');
+      if (!PHOTO_MODES.includes(photoMode)) throw new ApiError('인증 방식을 골라 주세요');
       const m = db.missions.find((x) => x.groupId === groupId && x.userId === userId);
       if (!m) {
-        const created = { id: uid(), groupId, userId, topic: t, topicChangedAt: null, history: [], createdAt: new Date().toISOString() };
+        const created = { id: uid(), groupId, userId, topic: t, photoMode, topicChangedAt: null, history: [], createdAt: new Date().toISOString() };
         db.missions.push(created);
         return created;
       }
-      if (m.topic === t) return m;
+      if (m.topic === t && (m.photoMode || 'single') === photoMode) return m;
       const status = topicChangeStatus(m);
       if (!status.canChange) {
-        throw new ApiError(`주제는 한 달에 한 번만 바꿀 수 있어요. ${status.nextAvailable}부터 다시 바꿀 수 있어요.`);
+        throw new ApiError(`주제와 인증 방식은 한 달에 한 번만 바꿀 수 있어요. ${status.nextAvailable}부터 다시 바꿀 수 있어요.`);
       }
-      m.history = [...(m.history || []), { topic: m.topic, until: new Date().toISOString() }];
+      m.history = [...(m.history || []), { topic: m.topic, photoMode: m.photoMode || 'single', until: new Date().toISOString() }];
       m.topic = t;
+      m.photoMode = photoMode;
       m.topicChangedAt = new Date().toISOString();
       return m;
     }),
 
-  /** 오늘 인증: 사진 필수, 하루 1회, 날짜는 오늘(KST)로 고정 */
+  /** 사진 1장 인증: 사진 필수, 하루 1회, 날짜는 오늘(KST)로 고정 */
   checkIn: (userId, missionId, photo, memo = '') =>
     run((db) => {
-      const m = db.missions.find((x) => x.id === missionId);
-      if (!m || m.userId !== userId) throw new ApiError('내 미션에만 인증할 수 있어요');
-      if (!photo || !photo.startsWith('data:image')) throw new ApiError('인증 사진은 필수예요');
-      if (memo.length > 100) throw new ApiError('메모는 100자 이하로 해 주세요');
+      const m = myMissionOrThrow(db, userId, missionId);
+      if ((m.photoMode || 'single') !== 'single') throw new ApiError('시작·끝 2장 미션이에요. 시작 사진부터 올려 주세요');
+      checkPhoto(photo);
+      checkMemo(memo);
       const checkDate = todayKST();
       if (db.checkins.some((c) => c.missionId === missionId && c.checkDate === checkDate)) {
         throw new ApiError('오늘은 이미 인증했어요');
       }
-      const c = { id: uid(), missionId, userId, checkDate, photo, memo: memo.trim(), createdAt: new Date().toISOString() };
+      const now = new Date().toISOString();
+      const c = { id: uid(), missionId, userId, checkDate, photo, memo: memo.trim(), createdAt: now, completedAt: now };
       db.checkins.push(c);
       return c;
     }),
+
+  /** 시작·끝 2장 인증의 시작 사진 */
+  startCheckIn: (userId, missionId, photo) =>
+    run((db) => {
+      const m = myMissionOrThrow(db, userId, missionId);
+      if (m.photoMode !== 'start_end') throw new ApiError('사진 1장 미션이에요');
+      checkPhoto(photo);
+      const checkDate = todayKST();
+      if (db.checkins.some((c) => c.missionId === missionId && c.checkDate === checkDate)) {
+        throw new ApiError('오늘은 이미 시작했어요');
+      }
+      const now = new Date().toISOString();
+      const c = { id: uid(), missionId, userId, checkDate, photo: null, startPhoto: photo, startedAt: now, memo: '', createdAt: now };
+      db.checkins.push(c);
+      return c;
+    }),
+
+  /** 시작·끝 2장 인증의 끝 사진: 같은 날, 시작하고 10분 뒤부터 */
+  finishCheckIn: (userId, checkinId, photo, memo = '') =>
+    run((db) => {
+      const c = db.checkins.find((x) => x.id === checkinId);
+      if (!c || c.userId !== userId) throw new ApiError('내 인증만 바꿀 수 있어요');
+      if (c.photo) throw new ApiError('이미 완료한 인증이에요');
+      if (c.checkDate !== todayKST()) throw new ApiError('자정이 지나서 끝 사진을 올릴 수 없어요');
+      if (Date.now() - new Date(c.startedAt).getTime() < MIN_DURATION_MS) {
+        throw new ApiError('시작하고 10분이 지나야 끝 사진을 올릴 수 있어요');
+      }
+      checkPhoto(photo);
+      checkMemo(memo);
+      c.photo = photo;
+      c.memo = memo.trim();
+      c.completedAt = new Date().toISOString();
+      return c;
+    }),
+
+  /** 그룹 나가기: 그 그룹의 내 미션과 기록을 지운다. 마지막 사람이면 그룹도 지운다 */
+  leaveGroup: (userId, groupId) =>
+    run((db) => {
+      const mine = db.missions.filter((m) => m.groupId === groupId && m.userId === userId).map((m) => m.id);
+      db.checkins = db.checkins.filter((c) => !mine.includes(c.missionId));
+      db.missions = db.missions.filter((m) => !mine.includes(m.id));
+      db.members = db.members.filter((m) => !(m.groupId === groupId && m.userId === userId));
+      if (!db.members.some((m) => m.groupId === groupId)) db.groups = db.groups.filter((g) => g.id !== groupId);
+    }),
+
+  /** 회원 탈퇴: 내 기록을 모두 지운다 */
+  deleteAccount: (userId) =>
+    run((db) => {
+      const groupIds = db.members.filter((m) => m.userId === userId).map((m) => m.groupId);
+      const mine = db.missions.filter((m) => m.userId === userId).map((m) => m.id);
+      db.checkins = db.checkins.filter((c) => !mine.includes(c.missionId));
+      db.missions = db.missions.filter((m) => m.userId !== userId);
+      db.members = db.members.filter((m) => m.userId !== userId);
+      db.groups = db.groups.filter((g) => !groupIds.includes(g.id) || db.members.some((m) => m.groupId === g.id));
+      db.users = db.users.filter((u) => u.id !== userId);
+      db.session = null;
+    }),
+
+  /** 그룹 전체의 특정 날짜 인증 (사진 포함) */
+  groupDay: (groupId, date) =>
+    run((db) => {
+      const ids = new Set(db.missions.filter((m) => m.groupId === groupId).map((m) => m.id));
+      return db.checkins.filter((c) => ids.has(c.missionId) && c.checkDate === date);
+    }, false),
 
   checkins: (missionId) =>
     run((db) => db.checkins.filter((c) => c.missionId === missionId), false),
@@ -187,7 +270,7 @@ export const api = {
       db.members.push({ groupId: g.id, userId, joinedAt: new Date().toISOString() });
       const friends = [
         { nickname: '민지', topic: '물 2L 마시기', color: '#0984e3', emoji: '💧', rate: 0.9, today: true },
-        { nickname: '준호', topic: '헬스장 가기', color: '#d63031', emoji: '💪', rate: 0.7, today: false },
+        { nickname: '준호', topic: '헬스장 가기', color: '#d63031', emoji: '💪', rate: 0.7, today: false, startEnd: true },
         { nickname: '서연', topic: '영어 단어 30개', color: '#00b894', emoji: '📚', rate: 0.8, today: true },
       ];
       const today = todayKST();
@@ -200,13 +283,28 @@ export const api = {
         db.members.push({ groupId: g.id, userId: u.id, joinedAt: new Date().toISOString() });
         // 3주 전에 시작한 미션으로 만들어, 달력에 놓친 날도 보이게 한다
         const startedAt = new Date(Date.now() - 21 * 86400e3).toISOString();
-        const m = { id: uid(), groupId: g.id, userId: u.id, topic: f.topic, topicChangedAt: null, history: [], createdAt: startedAt };
+        const photoMode = f.startEnd ? 'start_end' : 'single';
+        const m = { id: uid(), groupId: g.id, userId: u.id, topic: f.topic, photoMode, topicChangedAt: null, history: [], createdAt: startedAt };
         db.missions.push(m);
         const photo = placeholderPhoto(f.color, f.emoji);
+        const startPhoto = f.startEnd ? placeholderPhoto('#636e72', '▶') : null;
         for (let i = 21; i >= 0; i--) {
           const d = addDays(today, -i);
-          const done = i === 0 ? f.today : Math.random() < f.rate;
-          if (done) db.checkins.push({ id: uid(), missionId: m.id, userId: u.id, checkDate: d, photo, memo: '', createdAt: new Date().toISOString() });
+          const base = { id: uid(), missionId: m.id, userId: u.id, checkDate: d, memo: '', createdAt: new Date().toISOString() };
+          if (f.startEnd) {
+            // 오늘은 운동 중(시작만), 지난날은 완료 / 시작만 함 / 안 함이 섞이게
+            const r = i === 0 ? 'start' : Math.random();
+            if (r === 'start' || r < 0.1) {
+              db.checkins.push({ ...base, photo: null, startPhoto, startedAt: new Date(Date.now() - i * 86400e3 - 25 * 60e3).toISOString() });
+            } else if (r < 0.1 + f.rate) {
+              const start = new Date(Date.now() - i * 86400e3 - 80 * 60e3);
+              const mins = 40 + Math.floor(Math.random() * 50);
+              db.checkins.push({ ...base, photo, startPhoto, startedAt: start.toISOString(), completedAt: new Date(start.getTime() + mins * 60e3).toISOString() });
+            }
+          } else {
+            const done = i === 0 ? f.today : Math.random() < f.rate;
+            if (done) db.checkins.push({ ...base, photo });
+          }
         }
       }
       return g;

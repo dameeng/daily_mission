@@ -50,11 +50,27 @@ function Modal({ onClose, children }) {
   );
 }
 
-function PhotoViewer({ photo, title, sub, onClose }) {
+/** 인증 사진 크게 보기. 시작·끝 2장 인증이면 두 장과 걸린 시간을 함께 보여준다 */
+function PhotoViewer({ checkin, title, sub, onClose }) {
+  const c = checkin;
+  const time = (iso) => iso && new Date(iso).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: 'numeric', minute: '2-digit' });
   return (
     <Modal onClose={onClose}>
-      <img className="viewer-img" src={photo} alt="인증 사진" />
+      {c.startPhoto && (
+        <>
+          <div className="viewer-label">🏃 시작 {time(c.startedAt)}</div>
+          <img className="viewer-img" src={c.startPhoto} alt="시작 사진" />
+        </>
+      )}
+      {c.photo && (
+        <>
+          {c.startPhoto && <div className="viewer-label">🏁 끝 {time(c.completedAt)}</div>}
+          <img className="viewer-img" src={c.photo} alt="인증 사진" />
+        </>
+      )}
+      {c.startPhoto && !c.photo && <div className="viewer-label muted">끝 사진 없음 (시작만 함)</div>}
       <div className="viewer-title">{title}</div>
+      {durationText(c) && <div className="muted">⏱ {durationText(c)}</div>}
       {sub && <div className="muted">{sub}</div>}
     </Modal>
   );
@@ -312,10 +328,50 @@ function GroupPicker({ user, onPick, onLogout }) {
 // ---------------------------------------------------------------------
 // 인증하기 (사진 필수)
 // ---------------------------------------------------------------------
-function CheckInModal({ user, mission, onDone, onClose }) {
+/** 인증 상태: done(완료) / progress(시작만 함, 끝 사진 전) / none */
+const checkinState = (c) => (!c ? 'none' : c.photo ? 'done' : c.startPhoto ? 'progress' : 'none');
+const MIN_MINUTES = 10;
+const minutesSince = (iso, until = Date.now()) => Math.floor((new Date(until) - new Date(iso)) / 60e3);
+const durationText = (c) => {
+  if (!c?.startedAt || !c?.completedAt) return '';
+  const m = minutesSince(c.startedAt, c.completedAt);
+  return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`;
+};
+
+/** 시작·끝 사진을 나란히 보여준다 (사진 1장 미션이면 한 장만) */
+function PhotoPair({ c, size = '' }) {
+  if (!c) return null;
+  return (
+    <div className="photo-pair">
+      {c.startPhoto && (
+        <figure>
+          <img className={`thumb ${size}`} src={c.startPhoto} alt="시작" />
+          <figcaption>시작</figcaption>
+        </figure>
+      )}
+      {c.photo && (
+        <figure>
+          <img className={`thumb ${size}`} src={c.photo} alt="완료" />
+          {c.startPhoto && <figcaption>끝</figcaption>}
+        </figure>
+      )}
+    </div>
+  );
+}
+
+function CheckInModal({ user, mission, step = 'single', checkin, onDone, onClose }) {
+  // step: single(사진 1장) / start(시작 사진) / end(끝 사진)
   const [photo, setPhoto] = useState(null);
   const [memo, setMemo] = useState('');
   const { busy, error, setError, go } = useAsync();
+  const title = { single: '오늘의 인증', start: '🏃 시작 사진', end: '🏁 끝 사진' }[step];
+  const submit = () =>
+    go(async () => {
+      if (step === 'start') await api.startCheckIn(user.id, mission.id, photo);
+      else if (step === 'end') await api.finishCheckIn(user.id, checkin.id, photo, memo);
+      else await api.checkIn(user.id, mission.id, photo, memo);
+      onDone();
+    });
 
   const pick = async (e) => {
     const file = e.target.files?.[0];
@@ -330,20 +386,19 @@ function CheckInModal({ user, mission, onDone, onClose }) {
 
   return (
     <Modal onClose={onClose}>
-      <h3>오늘의 인증</h3>
+      <h3>{title}</h3>
       <p className="muted">{mission.topic}</p>
+      {step === 'start' && <p className="small notice">시작 사진을 올리고 <b>10분 이상</b> 지난 뒤, 자정 전에 끝 사진을 올리면 완료돼요.</p>}
       <label className={`photo-drop ${photo ? 'has' : ''}`}>
         {photo ? <img src={photo} alt="미리보기" /> : <span>📷<br />사진을 찍거나 골라 주세요<br /><small>(필수)</small></span>}
         <input type="file" accept="image/*" capture="environment" onChange={pick} hidden />
       </label>
-      <input placeholder="한 줄 메모 (선택)" value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={100} />
+      {step !== 'start' && (
+        <input placeholder="한 줄 메모 (선택)" value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={100} />
+      )}
       {error && <div className="error">{error}</div>}
-      <button
-        className="btn primary full"
-        disabled={!photo || busy}
-        onClick={() => go(async () => { await api.checkIn(user.id, mission.id, photo, memo); onDone(); })}
-      >
-        {photo ? '인증 완료하기' : '사진을 먼저 올려 주세요'}
+      <button className="btn primary full" disabled={!photo || busy} onClick={submit}>
+        {!photo ? '사진을 먼저 올려 주세요' : step === 'start' ? '시작하기' : '인증 완료하기'}
       </button>
     </Modal>
   );
@@ -373,8 +428,12 @@ function TodayTab({ user, group, board, reload, goMission }) {
   const me = board.find((b) => b.user.id === user.id);
   const others = board.filter((b) => b.user.id !== user.id);
   const withMission = board.filter((b) => b.mission);
-  const doneCount = withMission.filter((b) => b.todayCheckin).length;
+  const doneCount = withMission.filter((b) => checkinState(b.todayCheckin) === 'done').length;
   const urgent = left < 3 * 3600e3;
+  const myState = checkinState(me?.todayCheckin);
+  // 시작 후 지난 분 (1초마다 갱신되는 left 덕분에 화면이 같이 바뀐다)
+  const elapsed = myState === 'progress' ? minutesSince(me.todayCheckin.startedAt) : 0;
+  const waitMin = Math.max(0, MIN_MINUTES - elapsed);
 
   return (
     <>
@@ -393,21 +452,37 @@ function TodayTab({ user, group, board, reload, goMission }) {
             <h3>아직 미션이 없어요</h3>
             <button className="btn primary" onClick={goMission}>내 미션 정하기</button>
           </div>
-        ) : me.todayCheckin ? (
+        ) : myState === 'done' ? (
           <div className="done-row" onClick={() => setViewing(me)}>
-            <img className="thumb lg" src={me.todayCheckin.photo} alt="" />
+            <PhotoPair c={me.todayCheckin} size="lg" />
             <div>
               <div className="badge ok">오늘 완료 ✅</div>
               <h3>{me.mission.topic}</h3>
-              <div className="muted">🔥 {me.streak}일 연속</div>
+              <div className="muted">
+                🔥 {me.streak}일 연속{durationText(me.todayCheckin) && ` · ⏱ ${durationText(me.todayCheckin)}`}
+              </div>
             </div>
+          </div>
+        ) : myState === 'progress' ? (
+          <div className="stack">
+            <div className="badge run">🏃 진행 중 · {elapsed}분 지남</div>
+            <h3>{me.mission.topic}</h3>
+            <PhotoPair c={me.todayCheckin} />
+            <div className="muted small">
+              {waitMin > 0 ? `${waitMin}분 뒤부터 끝 사진을 올릴 수 있어요` : '끝났으면 끝 사진을 올려 주세요'} · 자정까지 안 올리면 "시작만 함"
+            </div>
+            <button className="btn primary big" disabled={waitMin > 0} onClick={() => setChecking('end')}>🏁 끝 사진 찍기</button>
           </div>
         ) : (
           <div className="stack">
             <div className="badge wait">아직 안 했어요</div>
             <h3>{me.mission.topic}</h3>
             <div className="muted">🔥 {me.streak}일 연속 중 · 자정 전에 인증해야 이어져요</div>
-            <button className="btn primary big" onClick={() => setChecking(true)}>📷 사진으로 인증하기</button>
+            {me.mission.photoMode === 'start_end' ? (
+              <button className="btn primary big" onClick={() => setChecking('start')}>🏃 시작 사진 찍기</button>
+            ) : (
+              <button className="btn primary big" onClick={() => setChecking('single')}>📷 사진으로 인증하기</button>
+            )}
           </div>
         )}
         {me?.mission && <WeekDots dates={me.dates} mission={me.mission} />}
@@ -427,13 +502,12 @@ function TodayTab({ user, group, board, reload, goMission }) {
               <div className="muted small">{b.mission ? b.mission.topic : '미션을 아직 안 정했어요'}</div>
               <WeekDots dates={b.dates} mission={b.mission} />
             </div>
-            {b.todayCheckin ? (
-              <img
-                className="thumb"
-                src={b.todayCheckin.photo}
-                alt=""
-                onClick={(e) => { e.stopPropagation(); setViewing(b); }}
-              />
+            {checkinState(b.todayCheckin) === 'done' ? (
+              <div onClick={(e) => { e.stopPropagation(); setViewing(b); }}>
+                <PhotoPair c={b.todayCheckin} />
+              </div>
+            ) : checkinState(b.todayCheckin) === 'progress' ? (
+              <span className="badge run">🏃 진행 중</span>
             ) : (
               <span className="badge wait">{b.mission ? '대기 중' : '-'}</span>
             )}
@@ -447,13 +521,15 @@ function TodayTab({ user, group, board, reload, goMission }) {
         <CheckInModal
           user={user}
           mission={me.mission}
+          step={checking}
+          checkin={me.todayCheckin}
           onClose={() => setChecking(false)}
           onDone={() => { setChecking(false); reload(); }}
         />
       )}
       {viewing && (
         <PhotoViewer
-          photo={viewing.todayCheckin.photo}
+          checkin={viewing.todayCheckin}
           title={`${viewing.user.nickname} · ${viewing.mission.topic}`}
           sub={viewing.todayCheckin.memo}
           onClose={() => setViewing(null)}
@@ -504,7 +580,9 @@ function MissionCalendar({ mission, ownerName }) {
   if (!mission) return <section className="card"><p className="muted">미션을 먼저 정해 주세요.</p></section>;
   if (!checkins) return <section className="card"><p className="muted">불러오는 중…</p></section>;
 
-  const done = new Set(Object.keys(byDate));
+  // 완료한 날만 done. 시작만 한 날(끝 사진 없음)은 따로 표시한다
+  const done = new Set((checkins || []).filter((c) => c.photo).map((c) => c.checkDate));
+  const partial = new Set((checkins || []).filter((c) => !c.photo && c.startPhoto).map((c) => c.checkDate));
   const start = missionStartDate(mission);
   const today = todayKST();
   const [y, m] = month.split('-').map(Number);
@@ -538,17 +616,22 @@ function MissionCalendar({ mission, ownerName }) {
           {DOW.map((d) => <div key={d} className="dow">{d}</div>)}
           {cells.map((d, i) => {
             if (!d) return <div key={`e${i}`} />;
-            const st = dayStatus(d, done, start, today);
+            let st = dayStatus(d, done, start, today);
+            if (partial.has(d)) st = d === today ? 'progress' : 'partial';
+            const c = byDate[d];
+            const bg = st === 'done' ? c.photo : st === 'partial' || st === 'progress' ? c.startPhoto : null;
             return (
               <div
                 key={d}
                 className={`day ${st} ${d === today ? 'today' : ''}`}
-                style={st === 'done' && byDate[d].photo ? { backgroundImage: `url(${byDate[d].photo})` } : undefined}
-                onClick={() => st === 'done' && setViewing(byDate[d])}
+                style={bg ? { backgroundImage: `url(${bg})` } : undefined}
+                onClick={() => c && setViewing(c)}
               >
                 <span>{Number(d.slice(8))}</span>
                 {st === 'done' && <i className="mark">✓</i>}
                 {st === 'missed' && <i className="mark">✕</i>}
+                {st === 'partial' && <i className="mark">△</i>}
+                {st === 'progress' && <i className="mark">🏃</i>}
               </div>
             );
           })}
@@ -556,6 +639,7 @@ function MissionCalendar({ mission, ownerName }) {
         <div className="legend">
           <span><i className="dot done" /> 인증</span>
           <span><i className="dot missed" /> 놓침</span>
+          {mission.photoMode === 'start_end' && <span><i className="dot partial" /> 시작만 함</span>}
           <span><i className="dot pending" /> 오늘 아직</span>
         </div>
         <p className="muted small">미션 시작일: {start.replaceAll('-', '. ')}</p>
@@ -563,7 +647,7 @@ function MissionCalendar({ mission, ownerName }) {
 
       {viewing && (
         <PhotoViewer
-          photo={viewing.photo}
+          checkin={viewing}
           title={`${ownerName ? `${ownerName} · ` : ''}${viewing.checkDate.replaceAll('-', '. ')}`}
           sub={viewing.memo}
           onClose={() => setViewing(null)}
@@ -595,6 +679,123 @@ function FriendCalendarModal({ item, onClose }) {
 }
 
 // ---------------------------------------------------------------------
+// 탭: 모두 (그룹 달력) — 날짜를 고르면 그날 모두의 인증을 본다
+// ---------------------------------------------------------------------
+function GroupTab({ group, board }) {
+  const today = todayKST();
+  const [month, setMonth] = useState(monthKST());
+  const [selected, setSelected] = useState(today);
+  const [dayCheckins, setDayCheckins] = useState(null);
+  const [viewing, setViewing] = useState(null);
+
+  useEffect(() => {
+    setDayCheckins(null);
+    api.groupDay(group.id, selected).then(setDayCheckins).catch(() => setDayCheckins([]));
+  }, [group.id, selected]);
+
+  // 멤버별 인증 날짜와 미션 시작일 (현황판 데이터 재사용, 사진은 고른 날짜만 불러온다)
+  const members = useMemo(
+    () => board.filter((b) => b.mission).map((b) => ({ ...b, done: new Set(b.dates), start: missionStartDate(b.mission) })),
+    [board]
+  );
+
+  const [y, m] = month.split('-').map(Number);
+  const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const cells = [...Array(firstDow).fill(null), ...Array.from({ length: days }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)];
+  const shift = (n) => setMonth(new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7));
+
+  // 그날 미션을 하고 있던 사람 수와 인증한 사람 수
+  const summary = (d) => {
+    const active = members.filter((x) => x.start <= d);
+    return { total: active.length, done: active.filter((x) => x.done.has(d)).length };
+  };
+
+  const byUser = Object.fromEntries((dayCheckins || []).map((c) => [c.userId, c]));
+  const activeOnSelected = members.filter((x) => x.start <= selected);
+  const sel = summary(selected);
+  const [, sm, sd] = selected.split('-').map(Number);
+
+  return (
+    <>
+      <section className="card">
+        <div className="cal-head">
+          <button className="link" onClick={() => shift(-1)}>‹</button>
+          <h3>{y}년 {m}월 · 모두의 기록</h3>
+          <button className="link" onClick={() => shift(1)} disabled={month >= monthKST()}>›</button>
+        </div>
+        <div className="cal">
+          {DOW.map((d) => <div key={d} className="dow">{d}</div>)}
+          {cells.map((d, i) => {
+            if (!d) return <div key={`e${i}`} />;
+            const s = summary(d);
+            const future = d > today;
+            const rate = s.total ? s.done / s.total : 0;
+            return (
+              <button
+                key={d}
+                className={`gday ${d === selected ? 'selected' : ''} ${d === today ? 'today' : ''} ${future || !s.total ? 'empty' : ''}`}
+                style={!future && s.total ? { '--rate': rate } : undefined}
+                disabled={future}
+                onClick={() => setSelected(d)}
+              >
+                <span className="num">{Number(d.slice(8))}</span>
+                {!future && s.total > 0 && <span className="cnt">{s.done}/{s.total}</span>}
+              </button>
+            );
+          })}
+        </div>
+        <p className="muted small">색이 진할수록 많이 인증한 날이에요. 날짜를 누르면 아래에 그날 기록이 나와요.</p>
+      </section>
+
+      <section className="card">
+        <div className="day-head">
+          <h3>{sm}월 {sd}일 ({dowOf(selected)}){selected === today && ' · 오늘'}</h3>
+          {sel.total > 0 && <span className="badge ok">{sel.done}/{sel.total}명 인증</span>}
+        </div>
+        {dayCheckins === null && <p className="muted">불러오는 중…</p>}
+        {dayCheckins && activeOnSelected.length === 0 && <p className="muted">이날은 미션을 하던 사람이 없어요.</p>}
+        {dayCheckins &&
+          activeOnSelected.map((x) => {
+            const c = byUser[x.user.id];
+            const cs = checkinState(c);
+            const st = cs === 'done' ? 'done' : cs === 'progress' ? (selected === today ? 'progress' : 'partial') : selected === today ? 'pending' : 'missed';
+            const badge = { pending: ['wait', '아직'], missed: ['miss', '놓침'], progress: ['run', '🏃 진행 중'], partial: ['partial', '△ 시작만 함'] }[st];
+            return (
+              <div key={x.user.id} className="day-row">
+                <Avatar name={x.user.nickname} />
+                <div className="member-info">
+                  <div className="name">{x.user.nickname}</div>
+                  <div className="muted small">{x.mission.topic}</div>
+                  {durationText(c) && <div className="small">⏱ {durationText(c)}</div>}
+                  {c?.memo && <div className="memo">“{c.memo}”</div>}
+                  {badge && c && <span className={`badge ${badge[0]}`}>{badge[1]}</span>}
+                </div>
+                {c ? (
+                  <div className="clickable" onClick={() => setViewing({ c, x })}>
+                    <PhotoPair c={c} size="lg" />
+                  </div>
+                ) : (
+                  <span className={`badge ${badge[0]}`}>{badge[1]}</span>
+                )}
+              </div>
+            );
+          })}
+      </section>
+
+      {viewing && (
+        <PhotoViewer
+          checkin={viewing.c}
+          title={`${viewing.x.user.nickname} · ${sm}월 ${sd}일`}
+          sub={viewing.c.memo || viewing.x.mission.topic}
+          onClose={() => setViewing(null)}
+        />
+      )}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------
 // 탭 2: 내 기록 (달력)
 // ---------------------------------------------------------------------
 function RecordTab({ mission }) {
@@ -604,46 +805,69 @@ function RecordTab({ mission }) {
 // ---------------------------------------------------------------------
 // 탭 3: 내 미션 (주제 설정 / 월 1회 변경)
 // ---------------------------------------------------------------------
+const PHOTO_MODE_LABEL = { single: '📷 사진 1장', start_end: '🏃 시작·끝 2장' };
+
 function MissionTab({ user, group, mission, reload }) {
   const [topic, setTopic] = useState(mission?.topic || '');
+  const [mode, setMode] = useState(mission?.photoMode || 'single');
   const [saved, setSaved] = useState('');
   const { busy, error, go } = useAsync();
   const status = topicChangeStatus(mission);
   const locked = mission && !status.canChange;
+  const changed = !mission || topic.trim() !== mission.topic || mode !== (mission.photoMode || 'single');
 
-  useEffect(() => setTopic(mission?.topic || ''), [mission]);
+  useEffect(() => {
+    setTopic(mission?.topic || '');
+    setMode(mission?.photoMode || 'single');
+  }, [mission]);
 
   const save = () =>
     go(async () => {
-      if (mission && topic.trim() !== mission.topic && !confirm('주제를 바꾸면 이번 달에는 다시 바꿀 수 없어요. 바꿀까요?')) return;
-      await api.setTopic(user.id, group.id, topic);
-      setSaved(mission ? '주제를 바꿨어요' : '미션을 정했어요! 오늘 탭에서 인증해 보세요');
+      if (mission && !confirm('주제나 인증 방식을 바꾸면 이번 달에는 다시 바꿀 수 없어요. 바꿀까요?')) return;
+      await api.setTopic(user.id, group.id, topic, mode);
+      setSaved(mission ? '미션을 바꿨어요' : '미션을 정했어요! 오늘 탭에서 인증해 보세요');
       reload();
     });
 
   return (
     <section className="card stack">
       <h3>{mission ? '내 미션' : '미션 정하기'}</h3>
+      <label className="field-label">주제</label>
       <input
-        placeholder="예) 물 2L 마시기, 30분 걷기"
+        placeholder="예) 물 2L 마시기, 헬스장 가기"
         value={topic}
         onChange={(e) => { setTopic(e.target.value); setSaved(''); }}
         maxLength={50}
         disabled={locked}
       />
-      <button className="btn primary" disabled={busy || locked || !topic.trim() || topic.trim() === mission?.topic} onClick={save}>
-        {mission ? '주제 바꾸기' : '이걸로 시작하기'}
+
+      <label className="field-label">인증 방식</label>
+      <div className="mode-pick">
+        <button type="button" className={`mode ${mode === 'single' ? 'on' : ''}`} disabled={locked} onClick={() => { setMode('single'); setSaved(''); }}>
+          <b>📷 사진 1장</b>
+          <span>한 번 찍으면 완료. 물 마시기, 공부 등</span>
+        </button>
+        <button type="button" className={`mode ${mode === 'start_end' ? 'on' : ''}`} disabled={locked} onClick={() => { setMode('start_end'); setSaved(''); }}>
+          <b>🏃 시작·끝 2장</b>
+          <span>시작할 때 1장, 끝날 때 1장. 운동 등 (최소 10분)</span>
+        </button>
+      </div>
+
+      <button className="btn primary" disabled={busy || locked || !topic.trim() || !changed} onClick={save}>
+        {mission ? '미션 바꾸기' : '이걸로 시작하기'}
       </button>
-      {locked && <div className="notice">🔒 이번 달에 이미 주제를 바꿨어요. <b>{status.nextAvailable}</b>부터 다시 바꿀 수 있어요.</div>}
-      {mission && !locked && <div className="notice">주제 변경은 <b>한 달에 한 번</b>만 할 수 있어요. 연속 기록은 그대로 이어져요.</div>}
+      {locked && <div className="notice">🔒 이번 달에 이미 미션을 바꿨어요. <b>{status.nextAvailable}</b>부터 다시 바꿀 수 있어요.</div>}
+      {mission && !locked && <div className="notice">주제와 인증 방식은 함께 <b>한 달에 한 번</b>만 바꿀 수 있어요. 연속 기록은 그대로 이어져요.</div>}
       {saved && <div className="success">{saved}</div>}
       {error && <div className="error">{error}</div>}
 
       {mission?.history?.length > 0 && (
         <div>
-          <h4>지난 주제</h4>
+          <h4>지난 미션</h4>
           {mission.history.map((h, i) => (
-            <div key={i} className="muted small">· {h.topic} (~{h.until.slice(0, 10)})</div>
+            <div key={i} className="muted small">
+              · {h.topic} {h.photoMode && `(${PHOTO_MODE_LABEL[h.photoMode]})`} ~{h.until.slice(0, 10)}
+            </div>
           ))}
         </div>
       )}
@@ -652,7 +876,8 @@ function MissionTab({ user, group, mission, reload }) {
         <h4>규칙</h4>
         <div>⏰ 매일 <b>자정(한국 시간)</b>까지 인증</div>
         <div>📷 인증은 <b>사진 필수</b>, 하루 한 번</div>
-        <div>✏️ 주제 변경은 <b>한 달에 한 번</b></div>
+        <div>🏃 시작·끝 2장은 <b>최소 10분</b> 간격, 자정까지 끝 사진이 없으면 <b>시작만 함</b> (연속 기록 끊김)</div>
+        <div>✏️ 주제·인증 방식 변경은 <b>한 달에 한 번</b></div>
       </div>
     </section>
   );
@@ -676,24 +901,36 @@ function InstallGuide() {
   if (isStandalone()) return null; // 이미 앱으로 열었으면 안내하지 않는다
   const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
-  return (
-    <section className="card stack">
-      <h3>📱 앱으로 설치하기</h3>
+  const iphone = (
+    <div className="install-os" key="ios">
+      <b>🍎 아이폰 (Safari)</b>
+      <div className="small install-steps">
+        <div>1. <b>Safari</b>로 이 사이트를 열어 주세요 (카카오톡·크롬 안에서 열었다면 Safari로 다시 열기)</div>
+        <div>2. 화면 아래쪽 가운데 <b>공유 버튼(□↑)</b>을 누르세요</div>
+        <div>3. 메뉴를 아래로 내려 <b>홈 화면에 추가</b>를 누르세요</div>
+        <div>4. 오른쪽 위 <b>추가</b>를 누르면 홈 화면에 아이콘이 생겨요</div>
+      </div>
+    </div>
+  );
+  const android = (
+    <div className="install-os" key="android">
+      <b>🤖 안드로이드 (크롬)</b>
       {prompt ? (
         <button className="btn primary" onClick={() => { prompt.prompt(); setPrompt(null); }}>홈 화면에 설치</button>
-      ) : ios ? (
-        <div className="small install-steps">
-          <div>1. <b>Safari</b>로 이 페이지를 열어 주세요</div>
-          <div>2. 아래쪽 <b>공유 버튼(□↑)</b>을 누르세요</div>
-          <div>3. <b>홈 화면에 추가</b>를 누르세요</div>
-        </div>
       ) : (
         <div className="small install-steps">
-          <div>1. <b>크롬</b>으로 이 페이지를 열어 주세요</div>
+          <div>1. <b>크롬</b>으로 이 사이트를 열어 주세요</div>
           <div>2. 오른쪽 위 <b>⋮ 메뉴</b>를 누르세요</div>
           <div>3. <b>홈 화면에 추가</b> 또는 <b>앱 설치</b>를 누르세요</div>
         </div>
       )}
+    </div>
+  );
+
+  return (
+    <section className="card stack">
+      <h3>📱 앱으로 설치하기</h3>
+      {ios ? [iphone, android] : [android, iphone]}
       <p className="muted small">설치하면 주소창 없이 앱처럼 열려요. 새 기능은 자동으로 반영돼요.</p>
     </section>
   );
@@ -702,10 +939,26 @@ function InstallGuide() {
 // ---------------------------------------------------------------------
 // 탭 4: 설정
 // ---------------------------------------------------------------------
-function SettingsTab({ user, group, onLeaveGroup, onSwitchUser, onLogout }) {
+function SettingsTab({ user, group, onLeaveGroup, onLeft, onSwitchUser, onLogout, onDeleted }) {
   const [users, setUsers] = useState([]);
   const [copied, setCopied] = useState(false);
+  const { busy, error, go } = useAsync();
   useEffect(() => { if (IS_MOCK) api.listUsers().then(setUsers); }, []);
+
+  const leave = () =>
+    go(async () => {
+      if (!confirm(`'${group.name}' 그룹에서 나갈까요?\n이 그룹의 내 미션과 인증 기록이 모두 지워지고 되돌릴 수 없어요.`)) return;
+      await api.leaveGroup(user.id, group.id);
+      onLeft();
+    });
+
+  const deleteAccount = () =>
+    go(async () => {
+      if (!confirm('정말 탈퇴할까요?\n모든 그룹에서 나가고, 미션·인증 기록·사진이 모두 지워져요. 되돌릴 수 없어요.')) return;
+      if (prompt('탈퇴하려면 "탈퇴"라고 입력해 주세요') !== '탈퇴') return;
+      await api.deleteAccount(user.id);
+      onDeleted();
+    });
 
   const copy = async () => {
     try {
@@ -747,7 +1000,13 @@ function SettingsTab({ user, group, onLeaveGroup, onSwitchUser, onLogout }) {
         </button>
       </section>}
 
-      <button className="btn full" onClick={onLogout}>로그아웃</button>
+      <section className="card stack">
+        <h3>계정</h3>
+        <button className="btn" onClick={onLogout}>로그아웃</button>
+        <button className="btn danger" disabled={busy} onClick={leave}>이 그룹 나가기</button>
+        <button className="link small danger-link" disabled={busy} onClick={deleteAccount}>회원 탈퇴</button>
+        {error && <div className="error">{error}</div>}
+      </section>
     </>
   );
 }
@@ -757,12 +1016,13 @@ function SettingsTab({ user, group, onLeaveGroup, onSwitchUser, onLogout }) {
 // ---------------------------------------------------------------------
 const TABS = [
   { id: 'today', label: '오늘', icon: '🏠' },
+  { id: 'group', label: '모두', icon: '👥' },
   { id: 'record', label: '내 기록', icon: '📅' },
   { id: 'mission', label: '내 미션', icon: '🎯' },
   { id: 'settings', label: '설정', icon: '⚙️' },
 ];
 
-function GroupHome({ user, group, onLeaveGroup, onSwitchUser, onLogout }) {
+function GroupHome({ user, group, onLeaveGroup, onSwitchUser, onLogout, onDeleted }) {
   const [tab, setTab] = useState('today');
   const [board, setBoard] = useState(null);
   const reload = useCallback(() => api.board(group.id).then(setBoard), [group.id]);
@@ -784,10 +1044,19 @@ function GroupHome({ user, group, onLeaveGroup, onSwitchUser, onLogout }) {
       </header>
 
       {tab === 'today' && <TodayTab user={user} group={group} board={board} reload={reload} goMission={() => setTab('mission')} />}
+      {tab === 'group' && <GroupTab group={group} board={board} />}
       {tab === 'record' && <RecordTab mission={me?.mission} />}
       {tab === 'mission' && <MissionTab user={user} group={group} mission={me?.mission} reload={reload} />}
       {tab === 'settings' && (
-        <SettingsTab user={user} group={group} onLeaveGroup={onLeaveGroup} onSwitchUser={onSwitchUser} onLogout={onLogout} />
+        <SettingsTab
+          user={user}
+          group={group}
+          onLeaveGroup={onLeaveGroup}
+          onLeft={onLeaveGroup}
+          onSwitchUser={onSwitchUser}
+          onLogout={onLogout}
+          onDeleted={onDeleted}
+        />
       )}
 
       <nav className="tabs">
@@ -837,6 +1106,7 @@ export default function App() {
       onLeaveGroup={() => setGroup(null)}
       onSwitchUser={switchUser}
       onLogout={logout}
+      onDeleted={() => { setGroup(null); setUser(null); }}
     />
   );
 }
