@@ -36,6 +36,20 @@ export function nextMonthLabel(ym) {
   return `${(m % 12) + 1}월 1일`;
 }
 
+/** 미션 시작일 (KST 'YYYY-MM-DD') */
+export const missionStartDate = (mission) => kstDate(new Date(mission.createdAt));
+
+/**
+ * 하루의 상태
+ *  done: 인증함 / missed: 지난날인데 안 함 / pending: 오늘인데 아직 / none: 미션 시작 전이거나 미래
+ */
+export function dayStatus(date, doneSet, startDate, today = todayKST()) {
+  if (doneSet.has(date)) return 'done';
+  if (date > today || date < startDate) return 'none';
+  if (date === today) return 'pending';
+  return 'missed';
+}
+
 /** 연속 달성 일수: 오늘 했으면 오늘부터, 아직이면 어제부터 거꾸로 센다 */
 export function calcStreak(dates) {
   const set = new Set(dates);

@@ -156,6 +156,7 @@ export const api = {
         user: toUser(row.profiles),
         mission: m ? toMission(m) : null,
         todayCheckin: t ? toCheckin(t, urls) : null,
+        dates: mine.map((c) => c.check_date),
         streak: calcStreak(mine.map((c) => c.check_date)),
       };
     });

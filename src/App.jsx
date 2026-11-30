@@ -4,7 +4,9 @@ import { api, topicChangeStatus } from './api';
 const IS_MOCK = api.mode === 'mock';
 // Supabase 에서 켠 소셜 로그인만 버튼을 보여준다. 예) VITE_AUTH_PROVIDERS=kakao,google
 const PROVIDERS = (import.meta.env.VITE_AUTH_PROVIDERS || '').split(',').map((s) => s.trim()).filter(Boolean);
-import { todayKST, msUntilMidnightKST, formatCountdown, monthKST } from './lib/date';
+import {
+  todayKST, msUntilMidnightKST, formatCountdown, monthKST, addDays, calcStreak, dayStatus, missionStartDate,
+} from './lib/date';
 import { compressImage } from './lib/image';
 
 // ---------------------------------------------------------------------
@@ -261,6 +263,7 @@ function TodayTab({ user, group, board, reload, goMission }) {
   const [left, setLeft] = useState(msUntilMidnightKST());
   const [checking, setChecking] = useState(false);
   const [viewing, setViewing] = useState(null);
+  const [friend, setFriend] = useState(null);
 
   useEffect(() => {
     let day = todayKST();
@@ -314,6 +317,7 @@ function TodayTab({ user, group, board, reload, goMission }) {
             <button className="btn primary big" onClick={() => setChecking(true)}>📷 사진으로 인증하기</button>
           </div>
         )}
+        {me?.mission && <WeekDots dates={me.dates} mission={me.mission} />}
       </section>
 
       <section className="card">
@@ -321,21 +325,30 @@ function TodayTab({ user, group, board, reload, goMission }) {
         {others.length === 0 && (
           <p className="muted">아직 아무도 없어요. 설정 탭의 초대코드 <b>{group.inviteCode}</b>를 공유해 보세요.</p>
         )}
+        {others.length > 0 && <p className="muted small hint-line">친구를 누르면 그 친구의 달력을 볼 수 있어요</p>}
         {others.map((b) => (
-          <div key={b.user.id} className="member" onClick={() => b.todayCheckin && setViewing(b)}>
+          <div key={b.user.id} className="member" onClick={() => setFriend(b)}>
             <Avatar name={b.user.nickname} />
             <div className="member-info">
               <div className="name">{b.user.nickname} {b.streak > 0 && <span className="streak">🔥{b.streak}</span>}</div>
               <div className="muted small">{b.mission ? b.mission.topic : '미션을 아직 안 정했어요'}</div>
+              <WeekDots dates={b.dates} mission={b.mission} />
             </div>
             {b.todayCheckin ? (
-              <img className="thumb" src={b.todayCheckin.photo} alt="" />
+              <img
+                className="thumb"
+                src={b.todayCheckin.photo}
+                alt=""
+                onClick={(e) => { e.stopPropagation(); setViewing(b); }}
+              />
             ) : (
               <span className="badge wait">{b.mission ? '대기 중' : '-'}</span>
             )}
           </div>
         ))}
       </section>
+
+      {friend && <FriendCalendarModal item={friend} onClose={() => setFriend(null)} />}
 
       {checking && (
         <CheckInModal
@@ -358,70 +371,141 @@ function TodayTab({ user, group, board, reload, goMission }) {
 }
 
 // ---------------------------------------------------------------------
-// 탭 2: 내 기록 (달력)
+// 최근 7일 점 (친구 목록, 내 카드)
 // ---------------------------------------------------------------------
-function RecordTab({ mission, streak }) {
-  const [checkins, setCheckins] = useState([]);
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+const dowOf = (ymd) => DOW[new Date(`${ymd}T00:00:00Z`).getUTCDay()];
+
+function WeekDots({ dates, mission }) {
+  if (!mission) return null;
+  const done = new Set(dates);
+  const start = missionStartDate(mission);
+  const today = todayKST();
+  const days = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
+  return (
+    <div className="week">
+      {days.map((d) => (
+        <div key={d} className="week-day">
+          <span className={`dot ${dayStatus(d, done, start, today)}`} title={d} />
+          <small>{d === today ? '오늘' : dowOf(d)}</small>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// 달력: 날마다 했는지(사진) / 놓쳤는지(✕) 표시. 내 기록 탭과 친구 달력에서 같이 쓴다
+// ---------------------------------------------------------------------
+function MissionCalendar({ mission, ownerName }) {
+  const [checkins, setCheckins] = useState(null);
   const [month, setMonth] = useState(monthKST());
   const [viewing, setViewing] = useState(null);
 
   useEffect(() => {
-    if (mission) api.checkins(mission.id).then(setCheckins);
+    if (mission) api.checkins(mission.id).then(setCheckins).catch(() => setCheckins([]));
   }, [mission]);
 
-  const byDate = useMemo(() => Object.fromEntries(checkins.map((c) => [c.checkDate, c])), [checkins]);
+  const byDate = useMemo(() => Object.fromEntries((checkins || []).map((c) => [c.checkDate, c])), [checkins]);
 
   if (!mission) return <section className="card"><p className="muted">미션을 먼저 정해 주세요.</p></section>;
+  if (!checkins) return <section className="card"><p className="muted">불러오는 중…</p></section>;
 
+  const done = new Set(Object.keys(byDate));
+  const start = missionStartDate(mission);
+  const today = todayKST();
   const [y, m] = month.split('-').map(Number);
   const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
   const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const cells = [...Array(firstDow).fill(null), ...Array.from({ length: days }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)];
-  const monthCount = checkins.filter((c) => c.checkDate.startsWith(month)).length;
-  const today = todayKST();
-  const shift = (n) => {
-    const d = new Date(Date.UTC(y, m - 1 + n, 1));
-    setMonth(d.toISOString().slice(0, 7));
-  };
+  const monthDays = Array.from({ length: days }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
+  const cells = [...Array(firstDow).fill(null), ...monthDays];
+
+  // 이번 달 달성률: 미션 시작 이후 ~ 오늘까지의 날 중 인증한 날
+  const counted = monthDays.filter((d) => d >= start && d <= today);
+  const monthDone = counted.filter((d) => done.has(d)).length;
+  const monthMissed = counted.filter((d) => d < today && !done.has(d)).length;
+
+  const shift = (n) => setMonth(new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7));
 
   return (
     <>
       <section className="stats">
-        <div><b>🔥 {streak}</b><span>연속</span></div>
-        <div><b>{monthCount}</b><span>{m}월 달성</span></div>
-        <div><b>{checkins.length}</b><span>전체</span></div>
+        <div><b>🔥 {calcStreak([...done])}</b><span>연속</span></div>
+        <div><b>{monthDone}<small>/{counted.length}</small></b><span>{m}월 달성</span></div>
+        <div><b>{monthMissed}</b><span>{m}월 놓친 날</span></div>
       </section>
 
       <section className="card">
         <div className="cal-head">
-          <button className="link" onClick={() => shift(-1)}>‹</button>
+          <button className="link" onClick={() => shift(-1)} disabled={month <= start.slice(0, 7)}>‹</button>
           <h3>{y}년 {m}월</h3>
           <button className="link" onClick={() => shift(1)} disabled={month >= monthKST()}>›</button>
         </div>
         <div className="cal">
-          {['일', '월', '화', '수', '목', '금', '토'].map((d) => <div key={d} className="dow">{d}</div>)}
-          {cells.map((d, i) =>
-            d ? (
+          {DOW.map((d) => <div key={d} className="dow">{d}</div>)}
+          {cells.map((d, i) => {
+            if (!d) return <div key={`e${i}`} />;
+            const st = dayStatus(d, done, start, today);
+            return (
               <div
                 key={d}
-                className={`day ${byDate[d] ? 'done' : ''} ${d === today ? 'today' : ''} ${d > today ? 'future' : ''}`}
-                style={byDate[d] ? { backgroundImage: `url(${byDate[d].photo})` } : undefined}
-                onClick={() => byDate[d] && setViewing(byDate[d])}
+                className={`day ${st} ${d === today ? 'today' : ''}`}
+                style={st === 'done' && byDate[d].photo ? { backgroundImage: `url(${byDate[d].photo})` } : undefined}
+                onClick={() => st === 'done' && setViewing(byDate[d])}
               >
                 <span>{Number(d.slice(8))}</span>
+                {st === 'done' && <i className="mark">✓</i>}
+                {st === 'missed' && <i className="mark">✕</i>}
               </div>
-            ) : (
-              <div key={`e${i}`} />
-            )
-          )}
+            );
+          })}
         </div>
+        <div className="legend">
+          <span><i className="dot done" /> 인증</span>
+          <span><i className="dot missed" /> 놓침</span>
+          <span><i className="dot pending" /> 오늘 아직</span>
+        </div>
+        <p className="muted small">미션 시작일: {start.replaceAll('-', '. ')}</p>
       </section>
 
       {viewing && (
-        <PhotoViewer photo={viewing.photo} title={viewing.checkDate.replaceAll('-', '. ')} sub={viewing.memo} onClose={() => setViewing(null)} />
+        <PhotoViewer
+          photo={viewing.photo}
+          title={`${ownerName ? `${ownerName} · ` : ''}${viewing.checkDate.replaceAll('-', '. ')}`}
+          sub={viewing.memo}
+          onClose={() => setViewing(null)}
+        />
       )}
     </>
   );
+}
+
+function FriendCalendarModal({ item, onClose }) {
+  return (
+    <Modal onClose={onClose}>
+      <div className="friend-head">
+        <Avatar name={item.user.nickname} />
+        <div>
+          <h3>{item.user.nickname}</h3>
+          <div className="muted small">{item.mission?.topic || '미션을 아직 안 정했어요'}</div>
+        </div>
+      </div>
+      {item.mission ? (
+        <div className="stack friend-cal">
+          <MissionCalendar mission={item.mission} ownerName={item.user.nickname} />
+        </div>
+      ) : (
+        <p className="muted">미션을 정하면 달력이 생겨요.</p>
+      )}
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------
+// 탭 2: 내 기록 (달력)
+// ---------------------------------------------------------------------
+function RecordTab({ mission }) {
+  return <MissionCalendar mission={mission} />;
 }
 
 // ---------------------------------------------------------------------
@@ -564,7 +648,7 @@ function GroupHome({ user, group, onLeaveGroup, onSwitchUser, onLogout }) {
       </header>
 
       {tab === 'today' && <TodayTab user={user} group={group} board={board} reload={reload} goMission={() => setTab('mission')} />}
-      {tab === 'record' && <RecordTab mission={me?.mission} streak={me?.streak || 0} />}
+      {tab === 'record' && <RecordTab mission={me?.mission} />}
       {tab === 'mission' && <MissionTab user={user} group={group} mission={me?.mission} reload={reload} />}
       {tab === 'settings' && (
         <SettingsTab user={user} group={group} onLeaveGroup={onLeaveGroup} onSwitchUser={onSwitchUser} onLogout={onLogout} />

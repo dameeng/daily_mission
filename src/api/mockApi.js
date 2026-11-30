@@ -130,7 +130,7 @@ export const api = {
           const todayCheckin = mission
             ? db.checkins.find((c) => c.missionId === mission.id && c.checkDate === today) || null
             : null;
-          return { user, mission, todayCheckin, streak: calcStreak(dates) };
+          return { user, mission, todayCheckin, dates, streak: calcStreak(dates) };
         });
     }, false),
 
@@ -198,7 +198,9 @@ export const api = {
           db.users.push(u);
         }
         db.members.push({ groupId: g.id, userId: u.id, joinedAt: new Date().toISOString() });
-        const m = { id: uid(), groupId: g.id, userId: u.id, topic: f.topic, topicChangedAt: null, history: [], createdAt: new Date().toISOString() };
+        // 3주 전에 시작한 미션으로 만들어, 달력에 놓친 날도 보이게 한다
+        const startedAt = new Date(Date.now() - 21 * 86400e3).toISOString();
+        const m = { id: uid(), groupId: g.id, userId: u.id, topic: f.topic, topicChangedAt: null, history: [], createdAt: startedAt };
         db.missions.push(m);
         const photo = placeholderPhoto(f.color, f.emoji);
         for (let i = 21; i >= 0; i--) {

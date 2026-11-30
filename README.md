@@ -33,6 +33,11 @@ npm run dev
 | 프로토타입 | `.env.local` 이 없을 때 | 이 브라우저에만 저장, 닉네임만으로 로그인, 데모 그룹과 사용자 전환 도구 |
 | 실제 서비스 | `.env.local` 에 Supabase 값이 있을 때 | 친구들과 공유, 이메일·구글·카카오 로그인, 규칙은 서버가 검사 |
 
+키가 있어도 프로토타입 화면을 보고 싶으면 PowerShell에서 이렇게 실행하세요.
+```powershell
+$env:VITE_FORCE_MOCK='1'; npm run dev
+```
+
 ## 구조
 ```
 src/
