@@ -845,11 +845,11 @@ function MissionTab({ user, group, mission, reload }) {
       <div className="mode-pick">
         <button type="button" className={`mode ${mode === 'single' ? 'on' : ''}`} disabled={locked} onClick={() => { setMode('single'); setSaved(''); }}>
           <b>📷 사진 1장</b>
-          <span>한 번 찍으면 완료. 물 마시기, 공부 등</span>
+          <span>한 번 찍으면 완료. 물 마시기등</span>
         </button>
         <button type="button" className={`mode ${mode === 'start_end' ? 'on' : ''}`} disabled={locked} onClick={() => { setMode('start_end'); setSaved(''); }}>
           <b>🏃 시작·끝 2장</b>
-          <span>시작할 때 1장, 끝날 때 1장. 운동 등 (최소 10분)</span>
+          <span>시작할 때 1장, 끝날 때 1장. 운동,공부 등 (최소 10분)</span>
         </button>
       </div>
 
