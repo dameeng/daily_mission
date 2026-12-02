@@ -313,6 +313,29 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .holiday-left { font-size: 12px; font-weight: 600; opacity: 0.8; }
 .holiday-off { font-size: 13px; color: var(--muted); background: var(--sunken); border-radius: 12px; padding: 10px 12px; text-align: center; }
 
+/* 댓글 · 응원 */
+.social { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 12px; }
+.reactions { display: flex; gap: 8px; flex-wrap: wrap; }
+.reaction { font: inherit; font-size: 15px; border: 1.5px solid var(--line); background: var(--card); color: var(--text); border-radius: 99px; padding: 6px 12px; cursor: pointer; display: flex; gap: 4px; align-items: center; }
+.reaction b { font-size: 13px; }
+.reaction.on { border-color: var(--primary); background: var(--primary-soft); }
+.comments { display: flex; flex-direction: column; gap: 10px; }
+.comments-title { font-weight: 700; font-size: 14px; }
+.comment { display: flex; gap: 10px; align-items: flex-start; }
+.comment .avatar { width: 32px; height: 32px; font-size: 13px; }
+.comment-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.comment-text { word-break: break-word; white-space: pre-wrap; }
+.comment-form { display: flex; gap: 8px; }
+.comment-form input { flex: 1; padding: 10px 12px; }
+.comment-form .btn { padding: 10px 14px; }
+.social-badge { display: inline-flex; gap: 8px; font-size: 12px; color: var(--muted); }
+.new-comments {
+  font: inherit; text-align: left; cursor: pointer; border: 1.5px solid var(--primary); background: var(--primary-soft); color: var(--text);
+  border-radius: var(--radius); padding: 12px 16px; display: flex; flex-direction: column; gap: 2px;
+}
+.new-comment-list .comment { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.new-comment-list .comment:last-child { border-bottom: none; }
+
 /* 사용법 · 규칙 */
 .guide details { border-bottom: 1px solid var(--line); padding: 4px 0; }
 .guide details:last-of-type { border-bottom: none; }

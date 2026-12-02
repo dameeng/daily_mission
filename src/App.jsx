@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api, topicChangeStatus } from './api';
 
 const IS_MOCK = api.mode === 'mock';
@@ -54,6 +54,115 @@ function Modal({ onClose, children }) {
   );
 }
 
+// ---------------------------------------------------------------------
+// 댓글 · 응원
+// ---------------------------------------------------------------------
+const MeContext = createContext(null); // 지금 로그인한 사람 (댓글 지우기 권한 등에 쓴다)
+const EMOJIS = ['❤️', '👏', '🔥', '💪'];
+
+function relTime(iso) {
+  const s = Math.floor((Date.now() - new Date(iso)) / 1000);
+  if (s < 60) return '방금';
+  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
+  const d = new Date(iso);
+  return `${d.getMonth() + 1}.${d.getDate()}`;
+}
+
+/** 여러 사진의 댓글·응원 수를 한 번에 불러온다. version 이 바뀌면 다시 불러온다 */
+function useSocialCounts(ids, version = 0) {
+  const [counts, setCounts] = useState({});
+  const key = ids.filter(Boolean).join(',');
+  useEffect(() => {
+    if (!key) { setCounts({}); return; }
+    api.socialCounts(key.split(',')).then(setCounts).catch(() => setCounts({}));
+  }, [key, version]);
+  return counts;
+}
+
+/** 사진 옆에 붙는 💬 3 · ❤️ 2 */
+function SocialBadge({ count }) {
+  if (!count || (!count.comments && !count.reactions)) return null;
+  return (
+    <span className="social-badge">
+      {count.comments > 0 && <span>💬 {count.comments}</span>}
+      {count.reactions > 0 && <span>❤️ {count.reactions}</span>}
+    </span>
+  );
+}
+
+/** 사진 보기 창 아래: 응원 이모지 + 댓글 목록 + 댓글 달기 */
+function SocialPanel({ checkin }) {
+  const me = useContext(MeContext);
+  const [comments, setComments] = useState(null);
+  const [reactions, setReactions] = useState([]);
+  const [text, setText] = useState('');
+  const { busy, error, go } = useAsync();
+
+  const load = useCallback(async () => {
+    const [cs, rs] = await Promise.all([api.comments(checkin.id), api.reactions(checkin.id)]);
+    setComments(cs);
+    setReactions(rs);
+  }, [checkin.id]);
+  useEffect(() => { load().catch(() => setComments([])); }, [load]);
+
+  if (!me) return null;
+  const isMyPhoto = checkin.userId === me.id;
+
+  const submit = (e) => {
+    e.preventDefault();
+    go(async () => { await api.addComment(me.id, checkin.id, text); setText(''); await load(); });
+  };
+  const remove = (c) =>
+    go(async () => {
+      if (!confirm('이 댓글을 지울까요?')) return;
+      await api.deleteComment(me.id, c.id);
+      await load();
+    });
+  const toggle = (emoji) => go(async () => { await api.toggleReaction(me.id, checkin.id, emoji); await load(); });
+
+  return (
+    <div className="social">
+      <div className="reactions">
+        {EMOJIS.map((e) => {
+          const n = reactions.filter((r) => r.emoji === e).length;
+          const mine = reactions.some((r) => r.emoji === e && r.userId === me.id);
+          return (
+            <button key={e} className={`reaction ${mine ? 'on' : ''}`} disabled={busy} onClick={() => toggle(e)}>
+              {e} {n > 0 && <b>{n}</b>}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="comments">
+        <div className="comments-title">💬 댓글 {comments ? comments.length : ''}</div>
+        {comments === null && <p className="muted small">불러오는 중…</p>}
+        {comments?.length === 0 && <p className="muted small">첫 댓글을 남겨 보세요.</p>}
+        {comments?.map((c) => (
+          <div key={c.id} className="comment">
+            <Avatar name={c.nickname} />
+            <div className="comment-body">
+              <div>
+                <b>{c.nickname}</b> <span className="muted small">{relTime(c.createdAt)}</span>
+              </div>
+              <div className="comment-text">{c.body}</div>
+            </div>
+            {(c.userId === me.id || isMyPhoto) && (
+              <button className="link small" disabled={busy} onClick={() => remove(c)} aria-label="댓글 지우기">✕</button>
+            )}
+          </div>
+        ))}
+        <form className="comment-form" onSubmit={submit}>
+          <input placeholder="댓글 달기…" value={text} onChange={(e) => setText(e.target.value)} maxLength={200} />
+          <button className="btn primary" disabled={busy || !text.trim()}>등록</button>
+        </form>
+        {error && <div className="error">{error}</div>}
+      </div>
+    </div>
+  );
+}
+
 /** 인증 사진 크게 보기. 시작·끝 2장 인증이면 두 장과 걸린 시간을 함께 보여준다 */
 function PhotoViewer({ checkin, title, sub, onClose }) {
   const c = checkin;
@@ -76,6 +185,7 @@ function PhotoViewer({ checkin, title, sub, onClose }) {
       <div className="viewer-title">{title}</div>
       {durationText(c) && <div className="muted">⏱ {durationText(c)}</div>}
       {sub && <div className="muted">{sub}</div>}
+      {c.id && <SocialPanel checkin={c} />}
     </Modal>
   );
 }
@@ -445,7 +555,7 @@ function WeekDots({ member }) {
 }
 
 /** 오늘 탭 내 카드의 미션 한 줄: 상태에 따라 인증 버튼 / 진행 중 / 완료 사진 */
-function MissionCheckRow({ mission, checkin, onCheck, onView }) {
+function MissionCheckRow({ mission, checkin, social, onCheck, onView }) {
   const cs = checkinState(checkin);
   const elapsed = cs === 'progress' ? minutesSince(checkin.startedAt) : 0;
   const waitMin = Math.max(0, MIN_MINUTES - elapsed);
@@ -463,6 +573,8 @@ function MissionCheckRow({ mission, checkin, onCheck, onView }) {
         <div className="clickable" onClick={onView}>
           <PhotoPair c={checkin} />
           {durationText(checkin) && <div className="small">⏱ {durationText(checkin)}</div>}
+          <SocialBadge count={social} />
+          <div className="muted small">사진을 누르면 댓글과 응원을 볼 수 있어요</div>
         </div>
       )}
       {cs === 'progress' && (
@@ -490,7 +602,30 @@ function TodayTab({ user, group, board, reload, goMission }) {
   const [checking, setChecking] = useState(null); // { mission, step }
   const [viewing, setViewing] = useState(null); // { checkin, title }
   const [friend, setFriend] = useState(null);
+  const [socialVer, setSocialVer] = useState(0);
   const holiday = useAsync();
+
+  // 내 사진에 달린 새 댓글 (마지막으로 확인한 뒤로). 확인 시각은 이 휴대폰에 저장한다
+  const seenKey = `daily-mission-comments-seen-${user.id}-${group.id}`;
+  const [newComments, setNewComments] = useState([]);
+  const [showNew, setShowNew] = useState(false);
+  useEffect(() => {
+    const since = localStorage.getItem(seenKey) || new Date(Date.now() - 3 * 86400e3).toISOString();
+    api.newComments(user.id, group.id, since).then(setNewComments).catch(() => setNewComments([]));
+  }, [seenKey, user.id, group.id, socialVer, board]);
+  const openNew = () => {
+    setShowNew(newComments);
+    localStorage.setItem(seenKey, new Date().toISOString());
+    setNewComments([]);
+  };
+
+  // 오늘 인증 사진들의 댓글·응원 수
+  const social = useSocialCounts(board.flatMap((b) => Object.values(b.todayCheckins).map((c) => c.id)), socialVer);
+  const sumSocial = (b) =>
+    Object.values(b.todayCheckins).reduce(
+      (acc, c) => ({ comments: acc.comments + (social[c.id]?.comments || 0), reactions: acc.reactions + (social[c.id]?.reactions || 0) }),
+      { comments: 0, reactions: 0 }
+    );
 
   useEffect(() => {
     let day = todayKST();
@@ -540,6 +675,37 @@ function TodayTab({ user, group, board, reload, goMission }) {
         </div>
       </section>
 
+      {newComments.length > 0 && (
+        <button className="new-comments" onClick={openNew}>
+          <span>💬 내 사진에 새 댓글 <b>{newComments.length}개</b></span>
+          <span className="muted small">{newComments[0].nickname}: {newComments[0].body.slice(0, 18)}{newComments[0].body.length > 18 ? '…' : ''}</span>
+        </button>
+      )}
+
+      {showNew && (
+        <Modal onClose={() => setShowNew(false)}>
+          <h3>💬 새 댓글</h3>
+          <div className="stack new-comment-list">
+            {showNew.map((c) => (
+              <div
+                key={c.id}
+                className="comment clickable"
+                onClick={() => { setShowNew(false); setViewing({ checkin: c.checkin, title: `${me.user.nickname} · ${c.topic}` }); }}
+              >
+                <Avatar name={c.nickname} />
+                <div className="comment-body">
+                  <div><b>{c.nickname}</b> <span className="muted small">{relTime(c.createdAt)}</span></div>
+                  <div className="comment-text">{c.body}</div>
+                  <div className="muted small">{c.topic} · {c.checkin.checkDate.slice(5).replace('-', '.')} 사진</div>
+                </div>
+                {c.checkin.photo && <img className="thumb" src={c.checkin.photo} alt="" />}
+              </div>
+            ))}
+          </div>
+          <p className="muted small">댓글을 누르면 그 사진으로 가요.</p>
+        </Modal>
+      )}
+
       <section className="card me stack">
         {me.active.length === 0 ? (
           <>
@@ -572,6 +738,7 @@ function TodayTab({ user, group, board, reload, goMission }) {
                     key={m.id}
                     mission={m}
                     checkin={me.todayCheckins[m.id]}
+                    social={social[me.todayCheckins[m.id]?.id]}
                     onCheck={(step) => setChecking({ mission: m, step })}
                     onView={() => setViewing({ checkin: me.todayCheckins[m.id], title: `${me.user.nickname} · ${m.topic}` })}
                   />
@@ -631,6 +798,7 @@ function TodayTab({ user, group, board, reload, goMission }) {
                     {doneToday.slice(0, 3).map((c) => <img key={c.id} src={c.photo} alt="" />)}
                   </div>
                 )}
+                <SocialBadge count={sumSocial(b)} />
               </div>
             </div>
           );
@@ -650,7 +818,7 @@ function TodayTab({ user, group, board, reload, goMission }) {
         />
       )}
       {viewing && (
-        <PhotoViewer checkin={viewing.checkin} title={viewing.title} sub={viewing.checkin.memo} onClose={() => setViewing(null)} />
+        <PhotoViewer checkin={viewing.checkin} title={viewing.title} sub={viewing.checkin.memo} onClose={() => { setViewing(null); setSocialVer((v) => v + 1); }} />
       )}
     </>
   );
@@ -664,10 +832,12 @@ function MemberCalendar({ group, member, showList = false }) {
   const [month, setMonth] = useState(monthKST());
   const [dayOpen, setDayOpen] = useState(null);
   const [viewing, setViewing] = useState(null);
+  const [socialVer, setSocialVer] = useState(0);
 
   useEffect(() => {
     api.memberCheckins(group.id, member.user.id).then(setCheckins).catch(() => setCheckins([]));
   }, [group.id, member.user.id]);
+  const social = useSocialCounts(showList ? (checkins || []).map((c) => c.id) : [], socialVer);
 
   const byDate = useMemo(() => {
     const map = {};
@@ -767,6 +937,7 @@ function MemberCalendar({ group, member, showList = false }) {
                         )}
                         {durationText(c) && <div className="small">⏱ {durationText(c)}</div>}
                         {c.memo && <div className="memo">“{c.memo}”</div>}
+                        <SocialBadge count={social[c.id]} />
                       </div>
                     </div>
                   ))}
@@ -806,7 +977,7 @@ function MemberCalendar({ group, member, showList = false }) {
           })()}
         </Modal>
       )}
-      {viewing && <PhotoViewer checkin={viewing.checkin} title={viewing.title} sub={viewing.checkin.memo} onClose={() => setViewing(null)} />}
+      {viewing && <PhotoViewer checkin={viewing.checkin} title={viewing.title} sub={viewing.checkin.memo} onClose={() => { setViewing(null); setSocialVer((v) => v + 1); }} />}
     </>
   );
 }
@@ -837,11 +1008,13 @@ function GroupTab({ group, board, onPickPerson }) {
   const [selected, setSelected] = useState(today);
   const [dayCheckins, setDayCheckins] = useState(null);
   const [viewing, setViewing] = useState(null);
+  const [socialVer, setSocialVer] = useState(0);
 
   useEffect(() => {
     setDayCheckins(null);
     api.groupDay(group.id, selected).then(setDayCheckins).catch(() => setDayCheckins([]));
   }, [group.id, selected]);
+  const social = useSocialCounts((dayCheckins || []).map((c) => c.id), socialVer);
 
   const [y, m] = month.split('-').map(Number);
   const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
@@ -931,6 +1104,7 @@ function GroupTab({ group, board, onPickPerson }) {
                             {checkinState(c) === 'progress' && <span className={`badge ${selected === today ? 'run' : 'partial'}`}>{selected === today ? '🏃 진행 중' : '△ 시작만 함'}</span>}
                             {durationText(c) && <div className="small">⏱ {durationText(c)}</div>}
                             {c?.memo && <div className="memo">“{c.memo}”</div>}
+                            {c && <SocialBadge count={social[c.id]} />}
                           </div>
                         </div>
                       );
@@ -942,7 +1116,7 @@ function GroupTab({ group, board, onPickPerson }) {
           })}
       </section>
 
-      {viewing && <PhotoViewer checkin={viewing.checkin} title={viewing.title} sub={viewing.checkin.memo} onClose={() => setViewing(null)} />}
+      {viewing && <PhotoViewer checkin={viewing.checkin} title={viewing.title} sub={viewing.checkin.memo} onClose={() => { setViewing(null); setSocialVer((v) => v + 1); }} />}
     </>
   );
 }
@@ -1533,6 +1707,18 @@ function UsageGuide({ onBack }) {
           </ul>
         </GuideSection>
 
+        <GuideSection title="💬 댓글 · 응원">
+          <ul>
+            <li>어디서든 <b>인증 사진을 누르면</b> 아래에 응원 이모지와 댓글이 있어요</li>
+            <li>응원: <b>❤️ 👏 🔥 💪</b>를 눌러요. 다시 누르면 취소돼요</li>
+            <li>댓글은 <b>200자</b>까지, 수정은 안 되고 지우고 다시 쓸 수 있어요</li>
+            <li>내가 쓴 댓글, 그리고 <b>내 사진에 달린 댓글</b>은 ✕로 지울 수 있어요</li>
+            <li>사진 옆 <b>💬 2 ❤️ 1</b>은 댓글 수와 응원 수예요</li>
+            <li>내 사진에 새 댓글이 달리면 <b>🏠 오늘</b> 탭 위쪽에 <b>"💬 내 사진에 새 댓글"</b>이 떠요 (알림은 오지 않아요)</li>
+            <li>같은 그룹 사람만 보고 쓸 수 있어요</li>
+          </ul>
+        </GuideSection>
+
         <GuideSection title="🎰 벌칙 룰렛">
           <ul>
             <li><b>벌칙 목록</b>은 멤버 누구나 추가하고 지울 수 있어요</li>
@@ -1785,6 +1971,7 @@ function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onL
   if (!board || !me) return <div className="center-screen muted">불러오는 중…</div>;
 
   return (
+    <MeContext.Provider value={user}>
     <div className="page with-tabs">
       <header className="topbar">
         <h2>{group.name}</h2>
@@ -1819,6 +2006,7 @@ function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onL
         ))}
       </nav>
     </div>
+    </MeContext.Provider>
   );
 }
 

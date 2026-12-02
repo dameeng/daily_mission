@@ -89,6 +89,15 @@ const toResult = (r) => ({
   createdAt: r.created_at,
 });
 
+const toComment = (c) => ({
+  id: c.id,
+  checkinId: c.checkin_id,
+  userId: c.user_id,
+  body: c.body,
+  createdAt: c.created_at,
+  nickname: c.profiles?.nickname || '알 수 없음',
+});
+
 /** 사진을 저장소에 올리고 경로를 돌려준다 */
 async function uploadPhoto(photo, suffix) {
   if (!photo || !photo.startsWith('data:image')) throw new ApiError('인증 사진은 필수예요');
@@ -277,6 +286,74 @@ export const api = {
   useHoliday: async (_userId, groupId) => check(await supabase.rpc('use_holiday', { p_group: groupId })),
   cancelHoliday: async (_userId, groupId) => {
     check(await supabase.rpc('cancel_holiday', { p_group: groupId }));
+  },
+
+  // ----- 댓글 · 응원 (같은 그룹만, RLS 가 검사) -----
+  comments: async (checkinId) => {
+    const rows = check(
+      await supabase.from('comments').select('id, checkin_id, user_id, body, created_at, profiles(nickname)').eq('checkin_id', checkinId).order('created_at')
+    );
+    return rows.map(toComment);
+  },
+
+  addComment: async (_userId, checkinId, body) => {
+    const b = body.trim();
+    if (!b) throw new ApiError('댓글을 입력해 주세요');
+    if (b.length > 200) throw new ApiError('댓글은 200자 이하로 해 주세요');
+    // 쓴 사람과 시각은 서버 트리거가 정한다
+    check(await supabase.from('comments').insert({ checkin_id: checkinId, body: b }));
+  },
+
+  deleteComment: async (_userId, commentId) => {
+    const res = check(await supabase.from('comments').delete().eq('id', commentId).select('id'));
+    if (res.length === 0) throw new ApiError('지울 수 없는 댓글이에요');
+  },
+
+  reactions: async (checkinId) => {
+    const rows = check(await supabase.from('reactions').select('checkin_id, user_id, emoji').eq('checkin_id', checkinId));
+    return rows.map((r) => ({ checkinId: r.checkin_id, userId: r.user_id, emoji: r.emoji }));
+  },
+
+  toggleReaction: async (userId, checkinId, emoji) => {
+    const mine = check(
+      await supabase.from('reactions').select('emoji').eq('checkin_id', checkinId).eq('user_id', userId).eq('emoji', emoji)
+    );
+    if (mine.length) {
+      check(await supabase.from('reactions').delete().eq('checkin_id', checkinId).eq('user_id', userId).eq('emoji', emoji));
+    } else {
+      check(await supabase.from('reactions').insert({ checkin_id: checkinId, user_id: userId, emoji }));
+    }
+  },
+
+  /** 사진별 댓글 수와 응원 수 */
+  socialCounts: async (checkinIds) => {
+    const ids = [...new Set(checkinIds)].filter(Boolean);
+    const out = Object.fromEntries(ids.map((id) => [id, { comments: 0, reactions: 0 }]));
+    if (ids.length === 0) return out;
+    const [cs, rs] = await Promise.all([
+      supabase.from('comments').select('checkin_id').in('checkin_id', ids).then(check),
+      supabase.from('reactions').select('checkin_id').in('checkin_id', ids).then(check),
+    ]);
+    cs.forEach((c) => out[c.checkin_id].comments++);
+    rs.forEach((r) => out[r.checkin_id].reactions++);
+    return out;
+  },
+
+  /** 내 사진에 since 이후 다른 사람이 단 댓글 (오늘 탭 "새 댓글" 표시용) */
+  newComments: async (userId, groupId, since) => {
+    const rows = check(
+      await supabase
+        .from('comments')
+        .select(`id, checkin_id, user_id, body, created_at, profiles(nickname), checkins!inner(${CHECKIN_COLS}, missions!inner(topic, group_id))`)
+        .eq('checkins.user_id', userId)
+        .eq('checkins.missions.group_id', groupId)
+        .neq('user_id', userId)
+        .gt('created_at', since)
+        .order('created_at', { ascending: false })
+        .limit(30)
+    );
+    const urls = await signPhotos(photoPaths(rows.map((r) => r.checkins)));
+    return rows.map((r) => ({ ...toComment(r), checkin: toCheckin(r.checkins, urls), topic: r.checkins.missions.topic }));
   },
 
   /** 한 사람의 이 그룹 인증 전부 (지운 미션 포함, 사진 포함) */

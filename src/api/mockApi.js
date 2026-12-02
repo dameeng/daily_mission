@@ -10,7 +10,11 @@ import { placeholderPhoto } from '../lib/image';
 import { topicChangeStatus } from './rules';
 
 const KEY = 'daily-mission-db-v1';
-const empty = () => ({ users: [], groups: [], members: [], missions: [], checkins: [], penalties: [], results: [], holidays: [], session: null });
+const empty = () => ({
+  users: [], groups: [], members: [], missions: [], checkins: [], penalties: [], results: [], holidays: [],
+  comments: [], reactions: [], session: null,
+});
+const EMOJIS = ['❤️', '👏', '🔥', '💪'];
 
 export class ApiError extends Error {}
 
@@ -295,6 +299,77 @@ export const api = {
       if (db.holidays.length === before) throw new ApiError('오늘 쓴 휴일이 없어요');
     }),
 
+  // ----- 댓글 · 응원 -----
+  comments: (checkinId) =>
+    run(
+      (db) =>
+        db.comments
+          .filter((c) => c.checkinId === checkinId)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .map((c) => ({ ...c, nickname: db.users.find((u) => u.id === c.userId)?.nickname || '알 수 없음' })),
+      false
+    ),
+
+  addComment: (userId, checkinId, body) =>
+    run((db) => {
+      const b = body.trim();
+      if (!b) throw new ApiError('댓글을 입력해 주세요');
+      if (b.length > 200) throw new ApiError('댓글은 200자 이하로 해 주세요');
+      db.comments.push({ id: uid(), checkinId, userId, body: b, createdAt: new Date().toISOString() });
+    }),
+
+  /** 내가 쓴 댓글, 또는 내 사진에 달린 댓글만 지울 수 있다 */
+  deleteComment: (userId, commentId) =>
+    run((db) => {
+      const c = db.comments.find((x) => x.id === commentId);
+      const ch = c && db.checkins.find((x) => x.id === c.checkinId);
+      if (!c || (c.userId !== userId && ch?.userId !== userId)) throw new ApiError('지울 수 없는 댓글이에요');
+      db.comments = db.comments.filter((x) => x.id !== commentId);
+    }),
+
+  reactions: (checkinId) => run((db) => db.reactions.filter((r) => r.checkinId === checkinId), false),
+
+  /** 응원 이모지 누르기 / 다시 누르면 취소 */
+  toggleReaction: (userId, checkinId, emoji) =>
+    run((db) => {
+      if (!EMOJIS.includes(emoji)) throw new ApiError('응원 이모지를 골라 주세요');
+      const i = db.reactions.findIndex((r) => r.checkinId === checkinId && r.userId === userId && r.emoji === emoji);
+      if (i >= 0) db.reactions.splice(i, 1);
+      else db.reactions.push({ checkinId, userId, emoji, createdAt: new Date().toISOString() });
+    }),
+
+  /** 사진별 댓글 수와 응원 수 */
+  socialCounts: (checkinIds) =>
+    run(
+      (db) =>
+        Object.fromEntries(
+          checkinIds.map((id) => [
+            id,
+            { comments: db.comments.filter((c) => c.checkinId === id).length, reactions: db.reactions.filter((r) => r.checkinId === id).length },
+          ])
+        ),
+      false
+    ),
+
+  /** 내 사진에 since 이후 다른 사람이 단 댓글 (오늘 탭 "새 댓글" 표시용) */
+  newComments: (userId, groupId, since) =>
+    run((db) => {
+      const missions = db.missions.filter((m) => m.groupId === groupId && m.userId === userId);
+      const mine = db.checkins.filter((c) => missions.some((m) => m.id === c.missionId));
+      return db.comments
+        .filter((c) => c.userId !== userId && c.createdAt > since && mine.some((ch) => ch.id === c.checkinId))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((c) => {
+          const checkin = mine.find((ch) => ch.id === c.checkinId);
+          return {
+            ...c,
+            nickname: db.users.find((u) => u.id === c.userId)?.nickname || '알 수 없음',
+            checkin,
+            topic: missions.find((m) => m.id === checkin.missionId)?.topic || '',
+          };
+        });
+    }, false),
+
   /** 한 사람의 이 그룹 인증 전부 (지운 미션 포함, 사진 포함) */
   memberCheckins: (groupId, userId) =>
     run((db) => {
@@ -523,6 +598,16 @@ export const api = {
               db.checkins.push({ id: uid(), missionId: m2.id, userId: u.id, checkDate: addDays(today, -i), photo: book, memo: '', createdAt: new Date().toISOString() });
             }
           }
+        }
+        // 친구들끼리 댓글과 응원 몇 개 (오늘 인증 사진에)
+        const todayC = db.checkins.find((c) => c.missionId === m.id && c.checkDate === today && c.photo);
+        if (todayC) {
+          const others = db.users.filter((x) => x.id !== u.id && ['민지', '준호', '서연'].includes(x.nickname));
+          const lines = ['오 오늘도 했네 👍', '대박 꾸준하다', '나도 해야지…'];
+          others.slice(0, 2).forEach((o, i) => {
+            db.comments.push({ id: uid(), checkinId: todayC.id, userId: o.id, body: lines[i], createdAt: new Date(Date.now() - (i + 1) * 7 * 60e3).toISOString() });
+            db.reactions.push({ checkinId: todayC.id, userId: o.id, emoji: EMOJIS[i], createdAt: new Date().toISOString() });
+          });
         }
         // 민지는 3일 전에 휴일을 썼다 (그날 인증 기록은 없음)
         if (f.nickname === '민지') {
