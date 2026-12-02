@@ -306,7 +306,24 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .mission-row.progress { border-color: var(--primary); }
 .mission-row-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .holiday-box { background: var(--holiday-soft); color: var(--holiday); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
-.holiday-line { text-align: center; }
+.holiday-btn {
+  background: var(--holiday-soft); color: var(--holiday); border: 1.5px solid var(--holiday);
+  display: flex; justify-content: center; align-items: center; gap: 8px; padding: 14px;
+}
+.holiday-left { font-size: 12px; font-weight: 600; opacity: 0.8; }
+.holiday-off { font-size: 13px; color: var(--muted); background: var(--sunken); border-radius: 12px; padding: 10px 12px; text-align: center; }
+
+/* 사용법 · 규칙 */
+.guide details { border-bottom: 1px solid var(--line); padding: 4px 0; }
+.guide details:last-of-type { border-bottom: none; }
+.guide summary { cursor: pointer; font-weight: 700; padding: 10px 0; list-style: none; display: flex; justify-content: space-between; }
+.guide summary::-webkit-details-marker { display: none; }
+.guide summary::after { content: '＋'; color: var(--muted); font-weight: 400; }
+.guide details[open] summary::after { content: '－'; }
+.guide .guide-body { font-size: 14px; line-height: 1.65; padding: 0 2px 12px; color: var(--soft-text); }
+.guide .guide-body ol, .guide .guide-body ul { margin: 4px 0; padding-left: 20px; }
+.guide .guide-body li { margin: 3px 0; }
+.guide .guide-body b { color: var(--text); }
 .badge.holiday { background: var(--holiday-soft); color: var(--holiday); white-space: nowrap; }
 .dot.holiday { background: var(--holiday); }
 .day.holiday { background: var(--holiday-soft); color: var(--holiday); }

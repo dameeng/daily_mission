@@ -580,15 +580,15 @@ function TodayTab({ user, group, board, reload, goMission }) {
             )}
 
             {!isHoliday && (
-              <div className="holiday-line">
-                {canUseHoliday ? (
-                  <button className="link small" disabled={holiday.busy} onClick={useHoliday}>🏖 오늘 휴일 쓰기 (이번 주 1번 남음)</button>
-                ) : (
-                  <span className="muted small">
-                    🏖 {me.holidayThisWeek ? '이번 주 휴일은 이미 썼어요' : checkedToday ? '오늘은 인증해서 휴일을 쓸 수 없어요' : ''}
-                  </span>
-                )}
-              </div>
+              canUseHoliday ? (
+                <button className="btn holiday-btn" disabled={holiday.busy} onClick={useHoliday}>
+                  🏖 오늘 휴일 쓰기 <span className="holiday-left">이번 주 1번 남음</span>
+                </button>
+              ) : (
+                <div className="holiday-off">
+                  🏖 {me.holidayThisWeek ? '이번 주(월~일) 휴일은 이미 썼어요. 다음 주 월요일부터 다시 쓸 수 있어요' : '오늘은 인증을 해서 휴일을 쓸 수 없어요'}
+                </div>
+              )
             )}
             {holiday.error && <div className="error">{holiday.error}</div>}
             <WeekDots member={me} />
@@ -1451,6 +1451,134 @@ function InstallGuide() {
 }
 
 // ---------------------------------------------------------------------
+// 사용법 · 규칙 (설정 탭에서 들어간다)
+// ---------------------------------------------------------------------
+function GuideSection({ title, open = false, children }) {
+  return (
+    <details open={open}>
+      <summary>{title}</summary>
+      <div className="guide-body">{children}</div>
+    </details>
+  );
+}
+
+function UsageGuide({ onBack }) {
+  return (
+    <>
+      <button className="link back-link" onClick={onBack}>‹ 설정으로</button>
+
+      <section className="card guide">
+        <h3>📖 사용법 · 규칙</h3>
+        <p className="muted small">제목을 누르면 펼쳐져요.</p>
+
+        <GuideSection title="🚀 처음 시작하기" open>
+          <ol>
+            <li><b>회원가입</b>: 이메일과 비밀번호로 가입하고, 메일의 확인 링크를 눌러요 (노트북에서 눌러도 돼요)</li>
+            <li><b>닉네임</b>: 친구들에게 보일 이름을 정해요</li>
+            <li><b>그룹</b>: 새 그룹을 만들거나, 친구에게 받은 <b>초대코드</b>로 참여해요</li>
+            <li><b>미션 정하기</b>: 아래 <b>🎯 내 미션</b> 탭에서 미션을 정해요</li>
+            <li><b>앱 설치</b>: 설정 → 개인 설정 → 앱으로 설치하기를 따라 하면 홈 화면에 아이콘이 생겨요</li>
+          </ol>
+        </GuideSection>
+
+        <GuideSection title="📷 매일 인증하기">
+          <ul>
+            <li><b>🏠 오늘</b> 탭에서 미션마다 인증 버튼을 눌러 사진을 찍어요</li>
+            <li>매일 <b>한국 시간 자정</b>까지 인증해야 해요. 위쪽 시계가 남은 시간이에요</li>
+            <li>미션이 여러 개면 <b>전부 해야</b> 그날 완료예요</li>
+            <li>사진은 <b>필수</b>, 미션마다 <b>하루 한 번</b>이에요. 한 줄 메모도 남길 수 있어요</li>
+            <li>인증한 사진은 지우거나 고칠 수 없어요</li>
+            <li>사진 속 위치(GPS) 정보는 자동으로 지워지고, <b>같은 그룹 사람만</b> 볼 수 있어요</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection title="🏃 인증 방식 (사진 1장 / 시작·끝 2장)">
+          <ul>
+            <li><b>📷 사진 1장</b>: 한 번 찍으면 완료. 물 마시기, 영양제 같은 미션</li>
+            <li><b>🏃 시작·끝 2장</b>: 시작할 때 1장, 끝날 때 1장. 운동, 공부 같은 미션</li>
+            <li>시작·끝 2장은 시작하고 <b>10분이 지나야</b> 끝 사진을 올릴 수 있어요</li>
+            <li>자정까지 끝 사진이 없으면 <b>△ 시작만 함</b>으로 남고, 완료로 치지 않아요</li>
+            <li>걸린 시간(⏱)이 자동으로 기록돼요. 시각은 서버 기준이라 휴대폰 시계를 바꿔도 소용없어요</li>
+            <li>인증 방식은 <b>언제든지</b> 바꿀 수 있어요 (단, 시작 사진만 올린 상태에서는 끝 사진을 올린 뒤에)</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection title="🎯 미션 규칙">
+          <ul>
+            <li>한 그룹에서 미션은 <b>최대 3개</b>까지 만들 수 있어요</li>
+            <li>새로 추가한 미션은 <b>추가한 날부터</b> 집계돼요</li>
+            <li>미션 <b>주제</b>는 미션마다 <b>한 달에 한 번</b>만 바꿀 수 있어요 (바꿔도 연속 기록은 이어져요)</li>
+            <li>미션을 <b>지워도 지난 기록은 남아요</b>. 지운 날부터는 그 미션을 안 해도 돼요</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection title="🏖 휴일">
+          <ul>
+            <li>한 주(<b>월요일 ~ 일요일</b>)에 <b>한 번</b> 쓸 수 있어요</li>
+            <li>쓰는 법: <b>🏠 오늘</b> 탭 내 카드 아래 <b>🏖 오늘 휴일 쓰기</b> 버튼</li>
+            <li><b>당일에만</b> 쓸 수 있고, 지난 날짜에는 못 써요</li>
+            <li>그날 안에는 <b>휴일 취소하고 인증하기</b>로 취소할 수 있어요</li>
+            <li>그날 인증(시작 사진 포함)을 하나라도 했으면 못 써요</li>
+            <li>휴일은 <b>놓친 날로 치지 않고</b>, <b>연속 기록도 이어져요</b>. 벌칙 룰렛에서도 빠져요</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection title="📅 기록 보기">
+          <ul>
+            <li><b>📅 기록</b> 탭 위쪽에서 <b>모두 / 나 / 친구</b>를 골라요</li>
+            <li><b>모두</b>: 그룹 달력. 색이 진할수록 많이 완료한 날이고, 날짜를 누르면 그날 모두의 인증이 나와요</li>
+            <li><b>사람</b>: 그 사람의 달력과 날짜별 기록 목록. 달력 날짜를 누르면 미션별 인증을 볼 수 있어요</li>
+            <li>달력 표시: <b>✓</b> 전부 완료 · <b>△</b> 일부만 · <b>✕</b> 놓침 · <b>🏖</b> 휴일</li>
+            <li>🔥 연속 일수는 미션을 전부 완료한 날이 이어진 수예요 (휴일은 세지 않지만 끊기지도 않아요)</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection title="🎰 벌칙 룰렛">
+          <ul>
+            <li><b>벌칙 목록</b>은 멤버 누구나 추가하고 지울 수 있어요</li>
+            <li>룰렛은 <b>방장</b>만 돌릴 수 있어요</li>
+            <li>돌릴 때 <b>기간</b>(시작~끝 날짜)과 <b>후보 방식</b>을 골라요. 오늘은 빼고 어제까지 놓친 날을 세요</li>
+            <li><b>놓친 만큼 칸 차지</b>: 놓친 사람 모두 후보, 많이 놓칠수록 걸릴 확률이 커져요</li>
+            <li><b>가장 많이 놓친 사람만</b>: 동점이면 같은 확률이에요</li>
+            <li>① 걸릴 사람 → ② 벌칙 순서로 돌아가고, 결과는 <b>지난 결과</b>에 남아요</li>
+            <li>놓친 사람이 없으면 <b>🎉 모두 성공</b>으로 기록돼요</li>
+            <li>사람과 벌칙은 <b>서버가 무작위로</b> 뽑아서 조작할 수 없어요</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection title="👑 방장">
+          <ul>
+            <li>그룹을 만든 사람이 방장이에요</li>
+            <li>방장만 <b>멤버 내보내기</b>, <b>방장 넘기기</b>, <b>벌칙 룰렛 돌리기</b>를 할 수 있어요 (설정 탭 멤버 목록)</li>
+            <li>내보내진 멤버는 그 그룹의 미션과 기록이 지워져요</li>
+            <li>방장이 나가거나 탈퇴하면 가장 먼저 들어온 멤버가 자동으로 방장이 돼요</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection title="⚙️ 설정 · 계정">
+          <ul>
+            <li><b>개인 설정</b>: 화면 모드(라이트/다크/휴대폰 설정), 앱 설치 방법, 로그아웃, 회원 탈퇴</li>
+            <li><b>그룹 나가기</b>: 그 그룹의 내 미션과 기록이 지워져요</li>
+            <li><b>회원 탈퇴</b>: 모든 그룹에서 나가고, 미션·기록·사진이 모두 지워져요 (되돌릴 수 없어요)</li>
+            <li>비밀번호를 잊었으면 로그인 화면의 <b>비밀번호를 잊었어요</b>를 눌러요</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection title="❓ 자주 묻는 질문">
+          <ul>
+            <li><b>새 기능이 안 보여요</b>: 앱을 완전히 닫았다가 다시 열어 주세요</li>
+            <li><b>아이폰에서 로그인이 풀려요</b>: 홈 화면 앱과 Safari는 로그인이 따로예요. 쓰는 쪽에서 로그인해 주세요</li>
+            <li><b>가입 메일이 안 와요</b>: 메일 발송이 시간당 몇 통으로 제한돼 있어요. 스팸함을 보거나 조금 뒤에 다시 보내 주세요</li>
+            <li><b>사진 칸을 누르면 카메라가 바로 켜져요</b>: 그 자리에서 찍어 인증하도록 만든 거예요</li>
+            <li><b>자정이 지나면?</b>: 날짜가 바뀌어서 어제 미션은 더 이상 인증할 수 없어요</li>
+          </ul>
+        </GuideSection>
+      </section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------
 // 개인 설정: 화면 모드, 앱 설치, 계정
 // ---------------------------------------------------------------------
 const THEME_LABEL = { system: '📱 휴대폰 설정 따라가기', light: '☀️ 라이트', dark: '🌙 다크' };
@@ -1543,11 +1671,18 @@ function SettingsTab({ user, group, board, reload, onGroupChange, onLeaveGroup, 
   if (view === 'personal') {
     return <PersonalSettings user={user} onBack={() => setView('main')} onLogout={onLogout} onDeleted={onDeleted} />;
   }
+  if (view === 'guide') {
+    return <UsageGuide onBack={() => setView('main')} />;
+  }
 
   return (
     <>
       <button className="row-btn card personal-link" onClick={() => setView('personal')}>
         <span>👤 개인 설정 <span className="muted small">화면 모드 · 앱 설치 · 계정</span></span>
+        <span className="muted">›</span>
+      </button>
+      <button className="row-btn card personal-link" onClick={() => setView('guide')}>
+        <span>📖 사용법 · 규칙 <span className="muted small">인증 · 휴일 · 룰렛 · 방장</span></span>
         <span className="muted">›</span>
       </button>
 
