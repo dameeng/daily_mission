@@ -12,7 +12,7 @@ import { topicChangeStatus } from './rules';
 const KEY = 'daily-mission-db-v1';
 const empty = () => ({
   users: [], groups: [], members: [], missions: [], checkins: [], penalties: [], results: [], holidays: [],
-  comments: [], reactions: [], session: null,
+  comments: [], reactions: [], rejections: [], flags: [], session: null,
 });
 const EMOJIS = ['❤️', '👏', '🔥', '💪'];
 
@@ -57,13 +57,51 @@ function makeCode(db) {
   return code;
 }
 
-const PHOTO_MODES = ['single', 'start_end'];
+const PHOTO_MODES = ['single', 'start_end', 'multi'];
 const MAX_MISSIONS = 3;
+const MAX_MULTI_PHOTOS = 4; // 여러 장 인증: 하루 최대
+
+function checkMinPhotos(n) {
+  if (!Number.isInteger(n) || n < 1 || n > MAX_MULTI_PHOTOS) throw new ApiError(`최소 장수는 1~${MAX_MULTI_PHOTOS}장 중에서 골라 주세요`);
+  return n;
+}
+
+/** 여러 장 인증의 완료 상태 다시 계산: 최소 장수를 채우면 첫 사진이 대표 사진(=완료) */
+function refreshMulti(db, c) {
+  const m = db.missions.find((x) => x.id === c.missionId);
+  const min = m?.minPhotos || 1;
+  if (c.photos.length === 0) {
+    db.checkins = db.checkins.filter((x) => x.id !== c.id);
+    return null;
+  }
+  if (c.photos.length >= min) {
+    c.photo = c.photos[0].photo;
+    c.completedAt = c.completedAt || new Date().toISOString();
+  } else {
+    c.photo = null;
+    c.completedAt = null;
+  }
+  return c;
+}
+
+/** 오늘 내 여러 장 인증 (사진 고치기용) */
+function myTodayMulti(db, userId, checkinId) {
+  const c = db.checkins.find((x) => x.id === checkinId);
+  if (!c || c.userId !== userId || !c.multi) throw new ApiError('내 여러 장 인증만 고칠 수 있어요');
+  if (c.checkDate !== todayKST()) throw new ApiError('지난날 사진은 고칠 수 없어요');
+  return c;
+}
 
 /** 그 날짜가 속한 주의 월요일 (월~일 기준) */
 function weekStart(ymd) {
   const dow = new Date(`${ymd}T00:00:00Z`).getUTCDay(); // 0=일
   return addDays(ymd, -((dow + 6) % 7));
+}
+
+/** 무효 처리·의심 표시는 오늘 포함 최근 7일 안의 날짜만 */
+function checkJudgeWindow(day, msg) {
+  const today = todayKST();
+  if (!day || day > today || day < addDays(today, -7)) throw new ApiError(msg);
 }
 
 function checkTopic(topic, photoMode) {
@@ -103,6 +141,7 @@ function mockMissedCounts(db, groupId, start, end) {
       if (missions.length === 0) return null;
       const user = db.users.find((u) => u.id === m.userId);
       const holidays = new Set(db.holidays.filter((h) => h.groupId === groupId && h.userId === m.userId).map((h) => h.date));
+      const rejected = new Set(db.rejections.filter((r) => r.groupId === groupId && r.userId === m.userId).map((r) => r.day));
       const done = Object.fromEntries(
         missions.map((x) => [x.id, new Set(db.checkins.filter((c) => c.missionId === x.id && c.photo).map((c) => c.checkDate))])
       );
@@ -116,7 +155,7 @@ function mockMissedCounts(db, groupId, start, end) {
           const e = x.deletedAt ? kstDate(new Date(x.deletedAt)) : null;
           return s <= d && (!e || e > d);
         });
-        if (required.some((x) => !done[x.id].has(d))) missed++;
+        if (required.length && (rejected.has(d) || required.some((x) => !done[x.id].has(d)))) missed++;
       }
       return { userId: m.userId, name: user.nickname, missed };
     })
@@ -219,17 +258,24 @@ export const api = {
           );
           const todayCheckins = Object.fromEntries(mine.filter((c) => c.checkDate === today).map((c) => [c.missionId, c]));
           const holidays = db.holidays.filter((h) => h.groupId === groupId && h.userId === m.userId).map((h) => h.date);
-          return { user, missions, done, todayCheckins, holidays };
+          const rejections = db.rejections
+            .filter((r) => r.groupId === groupId && r.userId === m.userId)
+            .map((r) => ({ day: r.day, reason: r.reason, rejectedBy: r.rejectedBy, createdAt: r.createdAt }));
+          const flags = db.flags
+            .filter((f) => f.groupId === groupId && f.userId === m.userId)
+            .map((f) => ({ day: f.day, flaggedBy: f.flaggedBy }));
+          return { user, missions, done, todayCheckins, holidays, rejections, flags };
         });
     }, false),
 
   /** 미션 추가 (지운 미션 빼고 최대 3개, 추가한 날부터 집계) */
-  addMission: (userId, groupId, topic, photoMode = 'single') =>
+  addMission: (userId, groupId, topic, photoMode = 'single', minPhotos = 1) =>
     run((db) => {
       const t = checkTopic(topic, photoMode);
+      checkMinPhotos(minPhotos);
       const active = db.missions.filter((x) => x.groupId === groupId && x.userId === userId && !x.deletedAt);
       if (active.length >= MAX_MISSIONS) throw new ApiError(`미션은 최대 ${MAX_MISSIONS}개까지 만들 수 있어요`);
-      const m = { id: uid(), groupId, userId, topic: t, photoMode, topicChangedAt: null, deletedAt: null, history: [], createdAt: new Date().toISOString() };
+      const m = { id: uid(), groupId, userId, topic: t, photoMode, minPhotos, topicChangedAt: null, deletedAt: null, history: [], createdAt: new Date().toISOString() };
       db.missions.push(m);
       return m;
     }),
@@ -239,19 +285,24 @@ export const api = {
    *  - 인증 방식: 언제든지 (오늘 진행 중인 시작·끝 인증이 있으면 끝낸 뒤에)
    *  - 주제: 미션마다 달력 기준 한 달에 한 번
    */
-  updateMission: (userId, missionId, topic, photoMode) =>
+  updateMission: (userId, missionId, topic, photoMode, minPhotos) =>
     run((db) => {
       const t = checkTopic(topic, photoMode);
       const m = db.missions.find((x) => x.id === missionId);
       if (!m || m.userId !== userId) throw new ApiError('내 미션만 바꿀 수 있어요');
       if (m.deletedAt) throw new ApiError('지운 미션은 바꿀 수 없어요');
+      const today = todayKST();
       const modeChanged = (m.photoMode || 'single') !== photoMode;
       const topicChanged = m.topic !== t;
       if (modeChanged) {
-        const today = todayKST();
         if (db.checkins.some((c) => c.missionId === m.id && c.checkDate === today && !c.photo)) {
-          throw new ApiError('진행 중인 인증이 있어요. 끝 사진을 올린 뒤에 인증 방식을 바꿔 주세요');
+          throw new ApiError('오늘 아직 완료 전인 인증이 있어요. 완료한 뒤에 인증 방식을 바꿔 주세요');
         }
+      }
+      if (minPhotos !== undefined && minPhotos !== (m.minPhotos || 1)) {
+        m.minPhotos = checkMinPhotos(minPhotos);
+        const tc = db.checkins.find((c) => c.missionId === m.id && c.checkDate === today && c.multi);
+        if (tc) refreshMulti(db, tc);
       }
       if (topicChanged) {
         const status = topicChangeStatus(m);
@@ -272,6 +323,75 @@ export const api = {
       const m = db.missions.find((x) => x.id === missionId);
       if (!m || m.userId !== userId || m.deletedAt) throw new ApiError('내 미션만 지울 수 있어요');
       m.deletedAt = new Date().toISOString();
+    }),
+
+  /** 여러 장 인증: 사진 한 장 추가 (하루 최대 4장, 사진마다 메모) */
+  addMultiPhoto: (userId, missionId, photo, memo = '') =>
+    run((db) => {
+      const m = myMissionOrThrow(db, userId, missionId);
+      if (m.photoMode !== 'multi') throw new ApiError('여러 장 인증 미션이 아니에요');
+      checkPhoto(photo);
+      checkMemo(memo);
+      const today = todayKST();
+      let c = db.checkins.find((x) => x.missionId === missionId && x.checkDate === today);
+      if (!c) {
+        c = { id: uid(), missionId, userId, checkDate: today, multi: true, photos: [], photo: null, memo: '', createdAt: new Date().toISOString() };
+        db.checkins.push(c);
+      }
+      if (c.photos.length >= MAX_MULTI_PHOTOS) throw new ApiError(`사진은 하루 ${MAX_MULTI_PHOTOS}장까지 올릴 수 있어요`);
+      c.photos.push({ id: uid(), photo, memo: memo.trim(), createdAt: new Date().toISOString() });
+      return refreshMulti(db, c);
+    }),
+
+  /** 여러 장 인증: 사진 메모 고치기 (오늘만) */
+  updateMultiPhotoMemo: (userId, checkinId, photoId, memo = '') =>
+    run((db) => {
+      checkMemo(memo);
+      const c = myTodayMulti(db, userId, checkinId);
+      const p = c.photos.find((x) => x.id === photoId);
+      if (!p) throw new ApiError('사진을 찾을 수 없어요');
+      p.memo = memo.trim();
+    }),
+
+  /** 여러 장 인증: 사진 지우기 (오늘만). 다 지우면 그날 인증도 없어진다 */
+  deleteMultiPhoto: (userId, checkinId, photoId) =>
+    run((db) => {
+      const c = myTodayMulti(db, userId, checkinId);
+      c.photos = c.photos.filter((x) => x.id !== photoId);
+      return refreshMulti(db, c);
+    }),
+
+  // ----- 무효 처리 · 의심 표시 -----
+  /** 방장이 멤버의 그날 전체를 무효 처리 (최근 7일, 사유는 선택) */
+  rejectDay: (userId, groupId, targetId, day, reason = '') =>
+    run((db) => {
+      const g = db.groups.find((x) => x.id === groupId);
+      if (!g || g.ownerId !== userId) throw new ApiError('방장만 무효 처리할 수 있어요');
+      if (!db.members.some((m) => m.groupId === groupId && m.userId === targetId)) throw new ApiError('이 그룹의 멤버가 아니에요');
+      checkJudgeWindow(day, '최근 7일 안의 날짜만 무효 처리할 수 있어요');
+      if (db.holidays.some((h) => h.groupId === groupId && h.userId === targetId && h.date === day)) throw new ApiError('휴일인 날은 무효 처리할 수 없어요');
+      if (reason.length > 100) throw new ApiError('사유는 100자 이하로 해 주세요');
+      db.rejections = db.rejections.filter((r) => !(r.groupId === groupId && r.userId === targetId && r.day === day));
+      db.rejections.push({ groupId, userId: targetId, day, rejectedBy: userId, reason: reason.trim() || null, createdAt: new Date().toISOString() });
+    }),
+
+  cancelReject: (userId, groupId, targetId, day) =>
+    run((db) => {
+      const g = db.groups.find((x) => x.id === groupId);
+      if (!g || g.ownerId !== userId) throw new ApiError('방장만 무효를 취소할 수 있어요');
+      checkJudgeWindow(day, '최근 7일 안의 날짜만 취소할 수 있어요');
+      db.rejections = db.rejections.filter((r) => !(r.groupId === groupId && r.userId === targetId && r.day === day));
+    }),
+
+  /** 의심 표시 누르기 / 다시 누르면 취소 (본인 제외, 최근 7일) */
+  toggleFlag: (userId, groupId, targetId, day) =>
+    run((db) => {
+      if (!db.members.some((m) => m.groupId === groupId && m.userId === userId)) throw new ApiError('그룹 멤버만 쓸 수 있어요');
+      if (targetId === userId) throw new ApiError('내 인증에는 의심 표시를 할 수 없어요');
+      checkJudgeWindow(day, '최근 7일 안의 날짜만 의심 표시를 할 수 있어요');
+      const i = db.flags.findIndex((f) => f.groupId === groupId && f.userId === targetId && f.day === day && f.flaggedBy === userId);
+      if (i >= 0) db.flags.splice(i, 1);
+      else db.flags.push({ groupId, userId: targetId, day, flaggedBy: userId, createdAt: new Date().toISOString() });
     }),
 
   /** 오늘을 휴일로 (한 주 월~일에 한 번, 당일만, 오늘 인증한 게 없을 때) */
@@ -381,7 +501,7 @@ export const api = {
   checkIn: (userId, missionId, photo, memo = '') =>
     run((db) => {
       const m = myMissionOrThrow(db, userId, missionId);
-      if ((m.photoMode || 'single') !== 'single') throw new ApiError('시작·끝 2장 미션이에요. 시작 사진부터 올려 주세요');
+      if ((m.photoMode || 'single') !== 'single') throw new ApiError('사진 1장 미션이 아니에요. 미션의 인증 방식을 확인해 주세요');
       checkPhoto(photo);
       checkMemo(memo);
       const checkDate = todayKST();
@@ -398,7 +518,7 @@ export const api = {
   startCheckIn: (userId, missionId, photo) =>
     run((db) => {
       const m = myMissionOrThrow(db, userId, missionId);
-      if (m.photoMode !== 'start_end') throw new ApiError('사진 1장 미션이에요');
+      if (m.photoMode !== 'start_end') throw new ApiError('시작·끝 2장 미션이 아니에요');
       checkPhoto(photo);
       const checkDate = todayKST();
       if (db.checkins.some((c) => c.missionId === missionId && c.checkDate === checkDate)) {
@@ -434,6 +554,8 @@ export const api = {
       const mine = db.missions.filter((m) => m.groupId === groupId && m.userId === userId).map((m) => m.id);
       db.checkins = db.checkins.filter((c) => !mine.includes(c.missionId));
       db.missions = db.missions.filter((m) => !mine.includes(m.id));
+      db.rejections = db.rejections.filter((r) => !(r.groupId === groupId && r.userId === userId));
+      db.flags = db.flags.filter((f) => !(f.groupId === groupId && (f.userId === userId || f.flaggedBy === userId)));
       db.members = db.members.filter((m) => !(m.groupId === groupId && m.userId === userId));
       if (!db.members.some((m) => m.groupId === groupId)) db.groups = db.groups.filter((g) => g.id !== groupId);
       else passOwnership(db, userId);
@@ -448,6 +570,8 @@ export const api = {
       const mine = db.missions.filter((m) => m.groupId === groupId && m.userId === targetId).map((m) => m.id);
       db.checkins = db.checkins.filter((c) => !mine.includes(c.missionId));
       db.missions = db.missions.filter((m) => !mine.includes(m.id));
+      db.rejections = db.rejections.filter((r) => !(r.groupId === groupId && r.userId === targetId));
+      db.flags = db.flags.filter((f) => !(f.groupId === groupId && (f.userId === targetId || f.flaggedBy === targetId)));
       db.members = db.members.filter((m) => !(m.groupId === groupId && m.userId === targetId));
     }),
 

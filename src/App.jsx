@@ -169,13 +169,20 @@ function PhotoViewer({ checkin, title, sub, onClose }) {
   const time = (iso) => iso && new Date(iso).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: 'numeric', minute: '2-digit' });
   return (
     <Modal onClose={onClose}>
+      {c.multi &&
+        (c.photos || []).map((p, i) => (
+          <div key={p.id}>
+            <div className="viewer-label">🍽 {i + 1}번째 · {time(p.createdAt)}{p.memo && ` · ${p.memo}`}</div>
+            <img className="viewer-img" src={p.photo} alt={`${i + 1}번째 사진`} />
+          </div>
+        ))}
       {c.startPhoto && (
         <>
           <div className="viewer-label">🏃 시작 {time(c.startedAt)}</div>
           <img className="viewer-img" src={c.startPhoto} alt="시작 사진" />
         </>
       )}
-      {c.photo && (
+      {c.photo && !c.multi && (
         <>
           {c.startPhoto && <div className="viewer-label">🏁 끝 {time(c.completedAt)}</div>}
           <img className="viewer-img" src={c.photo} alt="인증 사진" />
@@ -447,7 +454,8 @@ function GroupPicker({ user, onPick, onLogout }) {
 // 인증하기 (사진 필수)
 // ---------------------------------------------------------------------
 /** 인증 상태: done(완료) / progress(시작만 함, 끝 사진 전) / none */
-const checkinState = (c) => (!c ? 'none' : c.photo ? 'done' : c.startPhoto ? 'progress' : 'none');
+// 여러 장 인증은 최소 장수를 채우면 photo(대표 사진)가 생겨서 done, 덜 올렸으면 progress
+const checkinState = (c) => (!c ? 'none' : c.photo ? 'done' : c.startPhoto || c.photos?.length ? 'progress' : 'none');
 const MIN_MINUTES = 10;
 const minutesSince = (iso, until = Date.now()) => Math.floor((new Date(until) - new Date(iso)) / 60e3);
 const minText = (m) => (m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`);
@@ -467,11 +475,27 @@ const stopwatch = (iso) => {
 };
 
 /** 진행 중인 인증 한 줄 요약. 예) 🏃 32분째 (18:05 시작) */
-const runningText = (c) => `🏃 ${minText(minutesSince(c.startedAt))}째 (${clockKST(c.startedAt)} 시작)`;
+const runningText = (c) =>
+  c.multi ? `🍽 ${c.photos?.length || 0}장 올림` : `🏃 ${minText(minutesSince(c.startedAt))}째 (${clockKST(c.startedAt)} 시작)`;
+/** 지난날 완료 못 한 인증 설명 */
+const unfinishedText = (c) => (c.multi ? `△ ${c.photos?.length || 0}장 (기준 미달)` : `△ 시작만 함 (${clockKST(c.startedAt)} 시작)`);
 
 /** 시작·끝 사진을 나란히 보여준다 (사진 1장 미션이면 한 장만) */
 function PhotoPair({ c, size = '' }) {
   if (!c) return null;
+  if (c.multi) {
+    // 여러 장 인증: 사진을 나란히 (최대 4장)
+    return (
+      <div className="photo-pair">
+        {(c.photos || []).map((p) => (
+          <figure key={p.id}>
+            <img className={`thumb ${size}`} src={p.photo} alt="" />
+            <figcaption>{clockKST(p.createdAt)}</figcaption>
+          </figure>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="photo-pair">
       {c.startPhoto && (
@@ -491,15 +515,17 @@ function PhotoPair({ c, size = '' }) {
 }
 
 function CheckInModal({ user, mission, step = 'single', checkin, onDone, onClose }) {
-  // step: single(사진 1장) / start(시작 사진) / end(끝 사진)
+  // step: single(사진 1장) / start(시작 사진) / end(끝 사진) / multi(여러 장 중 한 장 추가)
   const [photo, setPhoto] = useState(null);
   const [memo, setMemo] = useState('');
   const { busy, error, setError, go } = useAsync();
-  const title = { single: '오늘의 인증', start: '🏃 시작 사진', end: '🏁 끝 사진' }[step];
+  const count = checkin?.photos?.length || 0;
+  const title = { single: '오늘의 인증', start: '🏃 시작 사진', end: '🏁 끝 사진', multi: `🍽 사진 추가 (${count + 1}/${MAX_MULTI_PHOTOS})` }[step];
   const submit = () =>
     go(async () => {
       if (step === 'start') await api.startCheckIn(user.id, mission.id, photo);
       else if (step === 'end') await api.finishCheckIn(user.id, checkin.id, photo, memo);
+      else if (step === 'multi') await api.addMultiPhoto(user.id, mission.id, photo, memo);
       else await api.checkIn(user.id, mission.id, photo, memo);
       onDone();
     });
@@ -525,11 +551,16 @@ function CheckInModal({ user, mission, step = 'single', checkin, onDone, onClose
         <input type="file" accept="image/*" capture="environment" onChange={pick} hidden />
       </label>
       {step !== 'start' && (
-        <input placeholder="한 줄 메모 (선택)" value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={100} />
+        <input
+          placeholder={step === 'multi' ? '메모 (선택) 예) 점심 · 닭가슴살 샐러드' : '한 줄 메모 (선택)'}
+          value={memo}
+          onChange={(e) => setMemo(e.target.value)}
+          maxLength={100}
+        />
       )}
       {error && <div className="error">{error}</div>}
       <button className="btn primary full" disabled={!photo || busy} onClick={submit}>
-        {!photo ? '사진을 먼저 올려 주세요' : step === 'start' ? '시작하기' : '인증 완료하기'}
+        {!photo ? '사진을 먼저 올려 주세요' : step === 'start' ? '시작하기' : step === 'multi' ? '사진 올리기' : '인증 완료하기'}
       </button>
     </Modal>
   );
@@ -546,8 +577,77 @@ const DAY_BADGE = {
   pending: ['wait', '아직'],
   partial: ['partial', '△ 일부만'],
   missed: ['miss', '놓침'],
+  rejected: ['rejected', '🚫 무효'],
   none: ['miss', '-'],
 };
+const JUDGE_DAYS = 7; // 무효 처리·의심 표시는 오늘 포함 최근 7일
+
+/**
+ * 방장의 무효 처리 / 멤버의 의심 표시 (그 사람의 그날 전체)
+ *  - 무효면: 누가 왜 무효 처리했는지 보여주고, 방장은 취소 가능
+ *  - 아니면: 방장은 "이날 무효 처리", 다른 멤버는 "🤔 의심돼요" 토글
+ */
+function DayJudge({ group, board, member, day, reload }) {
+  const me = useContext(MeContext);
+  const { busy, error, go } = useAsync();
+  if (!me) return null;
+  const today = todayKST();
+  const inWindow = day <= today && day >= addDays(today, -JUDGE_DAYS);
+  const status = member.day(day).status;
+  if (status === 'holiday' || status === 'none') return null;
+  const isOwner = group.ownerId === me.id;
+  const isSelf = member.user.id === me.id;
+  const rejection = member.rejectionByDay[day];
+  const flags = member.flagsByDay[day] || [];
+  const iFlagged = flags.includes(me.id);
+  const nameOf = (id) => board.find((b) => b.user.id === id)?.user.nickname || '알 수 없음';
+
+  const reject = () =>
+    go(async () => {
+      const reason = prompt(`${member.user.nickname}님의 이날 인증을 무효 처리할까요?\n놓친 날로 바뀌고 연속 기록이 끊겨요.\n사유를 적어 주세요 (안 적어도 돼요)`);
+      if (reason === null) return; // 취소
+      await api.rejectDay(me.id, group.id, member.user.id, day, reason);
+      reload();
+    });
+  const cancel = () =>
+    go(async () => {
+      if (!confirm('무효 처리를 취소할까요? 원래 인증 상태로 돌아가요.')) return;
+      await api.cancelReject(me.id, group.id, member.user.id, day);
+      reload();
+    });
+  const flag = () => go(async () => { await api.toggleFlag(me.id, group.id, member.user.id, day); reload(); });
+
+  return (
+    <div className="judge">
+      {rejection && (
+        <div className="judge-rejected">
+          🚫 <b>{nameOf(rejection.rejectedBy)}</b>(방장)이 무효 처리했어요{rejection.reason ? ` · "${rejection.reason}"` : ''}
+        </div>
+      )}
+      {flags.length > 0 && (
+        <div className="judge-flags">🤔 의심 {flags.length}명 · {flags.map(nameOf).join(', ')}</div>
+      )}
+      {inWindow && (
+        <div className="judge-actions">
+          {isOwner && !rejection && (
+            <button className="btn small danger" disabled={busy} onClick={reject}>🚫 이날 무효 처리</button>
+          )}
+          {isOwner && rejection && (
+            <button className="btn small" disabled={busy} onClick={cancel}>무효 취소</button>
+          )}
+          {!isSelf && !rejection && (
+            <button className={`btn small ${iFlagged ? 'flag-on' : ''}`} disabled={busy} onClick={flag}>
+              🤔 {iFlagged ? '의심 취소' : '의심돼요'}
+            </button>
+          )}
+        </div>
+      )}
+      {error && <div className="error">{error}</div>}
+    </div>
+  );
+}
+const PAGE_SIZE = 10; // 기록 목록 한 페이지에 보여줄 날짜 수
+
 const missionTitle = (member, missionId) => {
   const m = member.missions.find((x) => x.id === missionId);
   if (!m) return '';
@@ -572,7 +672,77 @@ function WeekDots({ member }) {
 }
 
 /** 오늘 탭 내 카드의 미션 한 줄: 상태에 따라 인증 버튼 / 진행 중 / 완료 사진 */
-function MissionCheckRow({ mission, checkin, social, onCheck, onView }) {
+/** 여러 장 인증 미션 한 줄: 올린 사진들 + 사진 추가 칸 */
+function MultiCheckRow({ mission, checkin, social, onCheck, onView, onEditPhoto }) {
+  const cs = checkinState(checkin);
+  const photos = checkin?.photos || [];
+  const min = mission.minPhotos || 1;
+  return (
+    <div className={`mission-row is-${cs}`}>
+      <div className="mission-row-head">
+        <div>
+          <b>{mission.topic}</b>
+          <div className="muted small">{PHOTO_MODE_LABEL.multi} · {min}장 이상이면 완료</div>
+        </div>
+        {cs === 'done' ? <span className="badge ok">완료</span> : <span className="badge wait">{photos.length}/{min}장</span>}
+      </div>
+      <div className="multi-grid">
+        {photos.map((p) => (
+          <button key={p.id} className="multi-thumb" onClick={() => onEditPhoto(p)}>
+            <img src={p.photo} alt="" />
+            <span className="multi-time">{clockKST(p.createdAt)}</span>
+            {p.memo && <span className="multi-memo">{p.memo}</span>}
+          </button>
+        ))}
+        {photos.length < MAX_MULTI_PHOTOS && (
+          <button className="multi-add" onClick={() => onCheck('multi')}>
+            <b>＋</b>
+            <span>사진 추가</span>
+          </button>
+        )}
+      </div>
+      <div className="muted small">
+        오늘 {photos.length}/{MAX_MULTI_PHOTOS}장 · 사진을 누르면 메모를 고치거나 지울 수 있어요 (오늘만)
+      </div>
+      {cs === 'done' && (
+        <button className="link small social-link" onClick={onView}>
+          💬 댓글·응원 보기 <SocialBadge count={social} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 여러 장 인증 사진 한 장: 메모 고치기 / 지우기 (오늘만) */
+function MultiPhotoEditModal({ user, checkin, photo, onDone, onClose }) {
+  const [memo, setMemo] = useState(photo.memo || '');
+  const { busy, error, go } = useAsync();
+  const save = () => go(async () => { await api.updateMultiPhotoMemo(user.id, checkin.id, photo.id, memo); onDone(); });
+  const remove = () =>
+    go(async () => {
+      if (!confirm('이 사진을 지울까요?')) return;
+      await api.deleteMultiPhoto(user.id, checkin.id, photo.id);
+      onDone();
+    });
+  return (
+    <Modal onClose={onClose}>
+      <h3>🍽 사진 고치기</h3>
+      <img className="viewer-img" src={photo.photo} alt="" />
+      <p className="muted small">{clockKST(photo.createdAt)}에 올린 사진</p>
+      <div className="stack">
+        <input placeholder="메모 (선택)" value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={100} />
+        <button className="btn primary" disabled={busy || memo === (photo.memo || '')} onClick={save}>메모 저장</button>
+        <button className="btn danger" disabled={busy} onClick={remove}>이 사진 지우기</button>
+        {error && <div className="error">{error}</div>}
+      </div>
+    </Modal>
+  );
+}
+
+function MissionCheckRow({ mission, checkin, social, onCheck, onView, onEditPhoto }) {
+  if (mission.photoMode === 'multi' || checkin?.multi) {
+    return <MultiCheckRow mission={mission} checkin={checkin} social={social} onCheck={onCheck} onView={onView} onEditPhoto={onEditPhoto} />;
+  }
   const cs = checkinState(checkin);
   const elapsed = cs === 'progress' ? minutesSince(checkin.startedAt) : 0;
   const waitMin = Math.max(0, MIN_MINUTES - elapsed);
@@ -625,6 +795,7 @@ function MissionCheckRow({ mission, checkin, social, onCheck, onView }) {
 function TodayTab({ user, group, board, reload, goMission }) {
   const [left, setLeft] = useState(msUntilMidnightKST());
   const [checking, setChecking] = useState(null); // { mission, step }
+  const [editingPhoto, setEditingPhoto] = useState(null); // 여러 장 인증 사진 고치기 { checkin, photo }
   const [viewing, setViewing] = useState(null); // { checkin, title }
   const [friend, setFriend] = useState(null);
   const [socialVer, setSocialVer] = useState(0);
@@ -634,6 +805,9 @@ function TodayTab({ user, group, board, reload, goMission }) {
   const seenKey = `daily-mission-comments-seen-${user.id}-${group.id}`;
   const [newComments, setNewComments] = useState([]);
   const [showNew, setShowNew] = useState(false);
+  // 방장이 내 인증을 무효 처리한 알림 (확인한 시각은 이 휴대폰에 저장)
+  const rejSeenKey = `daily-mission-rejections-seen-${user.id}-${group.id}`;
+  const [rejSeen, setRejSeen] = useState(() => localStorage.getItem(rejSeenKey) || '');
   useEffect(() => {
     const since = localStorage.getItem(seenKey) || new Date(Date.now() - 3 * 86400e3).toISOString();
     api.newComments(user.id, group.id, since).then(setNewComments).catch(() => setNewComments([]));
@@ -700,6 +874,28 @@ function TodayTab({ user, group, board, reload, goMission }) {
         </div>
       </section>
 
+      {(() => {
+        const fresh = (me.rejections || []).filter((r) => r.createdAt > rejSeen).sort((a, b) => b.day.localeCompare(a.day));
+        if (!fresh.length) return null;
+        const ownerName = (id) => board.find((b) => b.user.id === id)?.user.nickname || '방장';
+        return (
+          <div className="rejected-notice">
+            {fresh.map((r) => (
+              <div key={r.day}>
+                🚫 <b>{ownerName(r.rejectedBy)}</b>(방장)이 <b>{r.day.slice(5).replace('-', '.')}</b> 인증을 무효 처리했어요
+                {r.reason && <span className="muted small"> · "{r.reason}"</span>}
+              </div>
+            ))}
+            <button
+              className="btn small"
+              onClick={() => { const now = new Date().toISOString(); localStorage.setItem(rejSeenKey, now); setRejSeen(now); }}
+            >
+              확인했어요
+            </button>
+          </div>
+        );
+      })()}
+
       {newComments.length > 0 && (
         <button className="new-comments" onClick={openNew}>
           <span>💬 내 사진에 새 댓글 <b>{newComments.length}개</b></span>
@@ -764,6 +960,7 @@ function TodayTab({ user, group, board, reload, goMission }) {
                     mission={m}
                     checkin={me.todayCheckins[m.id]}
                     social={social[me.todayCheckins[m.id]?.id]}
+                    onEditPhoto={(p) => setEditingPhoto({ checkin: me.todayCheckins[m.id], photo: p })}
                     onCheck={(step) => setChecking({ mission: m, step })}
                     onView={() => setViewing({ checkin: me.todayCheckins[m.id], title: `${me.user.nickname} · ${m.topic}` })}
                   />
@@ -834,8 +1031,17 @@ function TodayTab({ user, group, board, reload, goMission }) {
         })}
       </section>
 
-      {friend && <FriendCalendarModal group={group} member={friend} onClose={() => setFriend(null)} />}
+      {friend && <FriendCalendarModal group={group} board={board} reload={reload} member={friend} onClose={() => setFriend(null)} />}
 
+      {editingPhoto && (
+        <MultiPhotoEditModal
+          user={user}
+          checkin={editingPhoto.checkin}
+          photo={editingPhoto.photo}
+          onClose={() => setEditingPhoto(null)}
+          onDone={() => { setEditingPhoto(null); reload(); }}
+        />
+      )}
       {checking && (
         <CheckInModal
           user={user}
@@ -856,12 +1062,13 @@ function TodayTab({ user, group, board, reload, goMission }) {
 // ---------------------------------------------------------------------
 // 한 사람의 달력 + 기록 목록 (기록 탭, 친구 달력 창)
 // ---------------------------------------------------------------------
-function MemberCalendar({ group, member, showList = false }) {
+function MemberCalendar({ group, board, reload, member, showList = false }) {
   const [checkins, setCheckins] = useState(null);
   const [month, setMonth] = useState(monthKST());
   const [dayOpen, setDayOpen] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [socialVer, setSocialVer] = useState(0);
+  const [page, setPage] = useState(0); // 기록 목록 페이지 (10일씩)
 
   useEffect(() => {
     api.memberCheckins(group.id, member.user.id).then(setCheckins).catch(() => setCheckins([]));
@@ -885,12 +1092,15 @@ function MemberCalendar({ group, member, showList = false }) {
   const monthDays = Array.from({ length: days }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
   const cells = [...Array(firstDow).fill(null), ...monthDays];
   const statuses = Object.fromEntries(monthDays.map((d) => [d, member.day(d).status]));
-  const counted = monthDays.filter((d) => ['done', 'missed', 'partial', 'pending'].includes(statuses[d]));
+  const counted = monthDays.filter((d) => ['done', 'missed', 'partial', 'pending', 'rejected'].includes(statuses[d]));
   const monthDone = counted.filter((d) => statuses[d] === 'done').length;
-  const monthMissed = counted.filter((d) => ['missed', 'partial'].includes(statuses[d])).length;
+  const monthMissed = counted.filter((d) => ['missed', 'partial', 'rejected'].includes(statuses[d])).length;
   const monthHoliday = monthDays.filter((d) => statuses[d] === 'holiday').length;
   const shift = (n) => setMonth(new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7));
   const dates = Object.keys(byDate).sort().reverse();
+  const pages = Math.max(1, Math.ceil(dates.length / PAGE_SIZE));
+  const curPage = Math.min(page, pages - 1);
+  const pageDates = dates.slice(curPage * PAGE_SIZE, curPage * PAGE_SIZE + PAGE_SIZE);
 
   return (
     <>
@@ -913,7 +1123,7 @@ function MemberCalendar({ group, member, showList = false }) {
             let st = statuses[d];
             const list = byDate[d] || [];
             if (st === 'pending' && list.some((c) => checkinState(c) === 'progress')) st = 'progress';
-            const photo = list.find((c) => c.photo)?.photo || list.find((c) => c.startPhoto)?.startPhoto;
+            const photo = list.find((c) => c.photo)?.photo || list.find((c) => c.startPhoto)?.startPhoto || list.find((c) => c.photos?.length)?.photos[0].photo;
             const bg = ['done', 'partial', 'progress'].includes(st) || (st === 'pending' && photo) ? photo : null;
             return (
               <div
@@ -927,6 +1137,7 @@ function MemberCalendar({ group, member, showList = false }) {
                 {st === 'missed' && <i className="mark">✕</i>}
                 {st === 'partial' && <i className="mark">△</i>}
                 {st === 'holiday' && <i className="mark">🏖</i>}
+                {st === 'rejected' && <i className="mark">🚫</i>}
                 {st === 'progress' && <i className="mark">🏃</i>}
               </div>
             );
@@ -943,9 +1154,12 @@ function MemberCalendar({ group, member, showList = false }) {
 
       {showList && (
         <section className="card">
-          <h3>기록 {dates.length}일</h3>
+          <div className="day-head">
+            <h3>기록 {dates.length}일</h3>
+            {pages > 1 && <span className="muted small">{curPage + 1} / {pages} 페이지</span>}
+          </div>
           {dates.length === 0 && <p className="muted">아직 인증한 기록이 없어요.</p>}
-          {dates.map((d) => {
+          {pageDates.map((d) => {
             const [, cm, cd] = d.split('-').map(Number);
             const st = member.day(d).status;
             return (
@@ -962,7 +1176,7 @@ function MemberCalendar({ group, member, showList = false }) {
                       <div className="member-info">
                         <div className="small"><b>{missionTitle(member, c.missionId)}</b></div>
                         {checkinState(c) === 'progress' && (
-                          <span className={`badge ${d === today ? 'run' : 'partial'}`}>{d === today ? runningText(c) : `△ 시작만 함 (${clockKST(c.startedAt)} 시작)`}</span>
+                          <span className={`badge ${d === today ? 'run' : 'partial'}`}>{d === today ? runningText(c) : unfinishedText(c)}</span>
                         )}
                         {durationText(c) && <div className="small">⏱ {durationText(c)}</div>}
                         {c.memo && <div className="memo">“{c.memo}”</div>}
@@ -974,6 +1188,22 @@ function MemberCalendar({ group, member, showList = false }) {
               </div>
             );
           })}
+          {pages > 1 && (
+            <div className="pager">
+              <button className="btn small" disabled={curPage === 0} onClick={() => setPage(curPage - 1)}>‹ 최근</button>
+              <div className="pager-nums">
+                {Array.from({ length: pages }, (_, i) => i)
+                  .filter((i) => Math.abs(i - curPage) <= 2 || i === 0 || i === pages - 1)
+                  .map((i, idx, arr) => (
+                    <span key={i}>
+                      {idx > 0 && i - arr[idx - 1] > 1 && <span className="muted">…</span>}
+                      <button className={`pager-num ${i === curPage ? 'on' : ''}`} onClick={() => setPage(i)}>{i + 1}</button>
+                    </span>
+                  ))}
+              </div>
+              <button className="btn small" disabled={curPage === pages - 1} onClick={() => setPage(curPage + 1)}>예전 ›</button>
+            </div>
+          )}
         </section>
       )}
 
@@ -1001,6 +1231,7 @@ function MemberCalendar({ group, member, showList = false }) {
                       </div>
                     );
                   })}
+                {board && <DayJudge group={group} board={board} member={member} day={dayOpen} reload={reload} />}
               </div>
             );
           })()}
@@ -1011,7 +1242,7 @@ function MemberCalendar({ group, member, showList = false }) {
   );
 }
 
-function FriendCalendarModal({ group, member, onClose }) {
+function FriendCalendarModal({ group, board, reload, member, onClose }) {
   return (
     <Modal onClose={onClose}>
       <div className="friend-head">
@@ -1022,7 +1253,7 @@ function FriendCalendarModal({ group, member, onClose }) {
         </div>
       </div>
       <div className="stack friend-cal">
-        <MemberCalendar group={group} member={member} />
+        <MemberCalendar group={group} board={board} reload={reload} member={member} />
       </div>
     </Modal>
   );
@@ -1031,7 +1262,7 @@ function FriendCalendarModal({ group, member, onClose }) {
 // ---------------------------------------------------------------------
 // 그룹 달력 — 날짜를 고르면 그날 모두의 인증을 본다
 // ---------------------------------------------------------------------
-function GroupTab({ group, board, onPickPerson }) {
+function GroupTab({ group, board, reload, onPickPerson }) {
   const today = todayKST();
   const [month, setMonth] = useState(monthKST());
   const [selected, setSelected] = useState(today);
@@ -1054,7 +1285,7 @@ function GroupTab({ group, board, onPickPerson }) {
   // 그날 미션을 하던 사람(휴일 제외) 중 전부 완료한 사람 수
   const summary = (d) => {
     const sts = board.map((b) => b.day(d).status);
-    const playing = sts.filter((s) => ['done', 'pending', 'partial', 'missed'].includes(s));
+    const playing = sts.filter((s) => ['done', 'pending', 'partial', 'missed', 'rejected'].includes(s));
     return { total: playing.length, done: sts.filter((s) => s === 'done').length, holiday: sts.filter((s) => s === 'holiday').length };
   };
 
@@ -1130,7 +1361,7 @@ function GroupTab({ group, board, onPickPerson }) {
                           )}
                           <div className="member-info">
                             <div className="small"><b>{ms.topic}</b></div>
-                            {checkinState(c) === 'progress' && <span className={`badge ${selected === today ? 'run' : 'partial'}`}>{selected === today ? runningText(c) : `△ 시작만 함 (${clockKST(c.startedAt)} 시작)`}</span>}
+                            {checkinState(c) === 'progress' && <span className={`badge ${selected === today ? 'run' : 'partial'}`}>{selected === today ? runningText(c) : unfinishedText(c)}</span>}
                             {durationText(c) && <div className="small">⏱ {durationText(c)}</div>}
                             {c?.memo && <div className="memo">“{c.memo}”</div>}
                             {c && <SocialBadge count={social[c.id]} />}
@@ -1140,6 +1371,7 @@ function GroupTab({ group, board, onPickPerson }) {
                     })}
                   </div>
                 )}
+                <DayJudge group={group} board={board} member={b} day={selected} reload={reload} />
               </div>
             );
           })}
@@ -1153,7 +1385,7 @@ function GroupTab({ group, board, onPickPerson }) {
 // ---------------------------------------------------------------------
 // 탭 2: 기록 — 모두 / 나 / 팀원을 골라서 그룹 달력 또는 그 사람의 달력·기록 목록을 본다
 // ---------------------------------------------------------------------
-function RecordsTab({ user, group, board }) {
+function RecordsTab({ user, group, board, reload }) {
   const [who, setWho] = useState('all');
   const others = board.filter((b) => b.user.id !== user.id);
   const people = [board.find((b) => b.user.id === user.id), ...others].filter(Boolean);
@@ -1170,7 +1402,7 @@ function RecordsTab({ user, group, board }) {
         ))}
       </div>
 
-      {!picked && <GroupTab group={group} board={board} onPickPerson={setWho} />}
+      {!picked && <GroupTab group={group} board={board} reload={reload} onPickPerson={setWho} />}
       {picked && (
         <>
           <section className="card friend-head-card">
@@ -1187,7 +1419,7 @@ function RecordsTab({ user, group, board }) {
               </div>
             </div>
           </section>
-          <MemberCalendar key={picked.user.id} group={group} member={picked} showList />
+          <MemberCalendar key={picked.user.id} group={group} board={board} reload={reload} member={picked} showList />
         </>
       )}
     </>
@@ -1445,7 +1677,8 @@ function PenaltyTab({ user, group }) {
 // ---------------------------------------------------------------------
 // 탭: 내 미션 (최대 3개, 미션마다 한 달에 한 번 변경, 지워도 기록은 남음)
 // ---------------------------------------------------------------------
-const PHOTO_MODE_LABEL = { single: '📷 사진 1장', start_end: '🏃 시작·끝 2장' };
+const PHOTO_MODE_LABEL = { single: '📷 사진 1장', start_end: '🏃 시작·끝 2장', multi: '🍽 여러 장' };
+const MAX_MULTI_PHOTOS = 4;
 const MAX_MISSIONS = 3;
 
 function ModePick({ mode, setMode, disabled }) {
@@ -1459,6 +1692,26 @@ function ModePick({ mode, setMode, disabled }) {
         <b>🏃 시작·끝 2장</b>
         <span>시작할 때 1장, 끝날 때 1장. 운동, 공부 등 (최소 10분)</span>
       </button>
+      <button type="button" className={`mode ${mode === 'multi' ? 'on' : ''}`} disabled={disabled} onClick={() => setMode('multi')}>
+        <b>🍽 여러 장</b>
+        <span>하루 최대 {MAX_MULTI_PHOTOS}장, 사진마다 메모. 식단처럼 횟수가 그때그때 다를 때</span>
+      </button>
+    </div>
+  );
+}
+
+/** 여러 장 인증의 완료 기준: 최소 몇 장 */
+function MinPhotosPick({ value, onChange, disabled }) {
+  return (
+    <div className="min-photos">
+      <span className="field-label">완료 기준</span>
+      <div className="chips">
+        {Array.from({ length: MAX_MULTI_PHOTOS }, (_, i) => i + 1).map((n) => (
+          <button key={n} type="button" className={`chip ${value === n ? 'on' : ''}`} disabled={disabled} onClick={() => onChange(n)}>
+            {n}장 이상
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -1502,6 +1755,14 @@ function MissionEditor({ user, mission, index, reload }) {
       }
     });
 
+  // 여러 장 인증의 최소 장수: 누르면 바로 저장
+  const changeMin = (n) =>
+    go(async () => {
+      await api.updateMission(user.id, mission.id, mission.topic, mission.photoMode, n);
+      setSaved(`완료 기준을 ${n}장 이상으로 바꿨어요`);
+      reload();
+    });
+
   const remove = () =>
     go(async () => {
       if (!confirm(`'${mission.topic}' 미션을 지울까요?\n지난 인증 기록은 그대로 남고, 오늘부터는 이 미션을 하지 않아도 돼요.`)) return;
@@ -1523,6 +1784,9 @@ function MissionEditor({ user, mission, index, reload }) {
       {locked && <div className="notice">🔒 이번 달에 이 미션의 주제를 이미 바꿨어요. <b>{status.nextAvailable}</b>부터 다시 바꿀 수 있어요.</div>}
       <label className="field-label">인증 방식 <span className="muted">(언제든지 변경, 누르면 바로 저장)</span></label>
       <ModePick mode={mode} setMode={changeMode} disabled={busy} />
+      {mission.photoMode === 'multi' && (
+        <MinPhotosPick value={mission.minPhotos || 1} onChange={changeMin} disabled={busy} />
+      )}
       {saved && <div className="success">{saved}</div>}
       {error && <div className="error">{error}</div>}
       {mission.history?.length > 0 && (
@@ -1538,6 +1802,7 @@ function MissionEditor({ user, mission, index, reload }) {
 function MissionTab({ user, group, member, reload }) {
   const [topic, setTopic] = useState('');
   const [mode, setMode] = useState('single');
+  const [minPhotos, setMinPhotos] = useState(1);
   const [done, setDone] = useState('');
   const { busy, error, go } = useAsync();
   const active = member.active;
@@ -1546,9 +1811,10 @@ function MissionTab({ user, group, member, reload }) {
   const add = (e) => {
     e.preventDefault();
     go(async () => {
-      await api.addMission(user.id, group.id, topic, mode);
+      await api.addMission(user.id, group.id, topic, mode, mode === 'multi' ? minPhotos : 1);
       setTopic('');
       setMode('single');
+      setMinPhotos(1);
       setDone(active.length === 0 ? '미션을 정했어요! 오늘 탭에서 인증해 보세요' : '미션을 추가했어요. 오늘부터 집계돼요');
       reload();
     });
@@ -1566,6 +1832,7 @@ function MissionTab({ user, group, member, reload }) {
           <form onSubmit={add} className="stack">
             <input placeholder="예) 물 2L 마시기, 헬스장 가기" value={topic} onChange={(e) => { setTopic(e.target.value); setDone(''); }} maxLength={50} />
             <ModePick mode={mode} setMode={setMode} />
+            {mode === 'multi' && <MinPhotosPick value={minPhotos} onChange={setMinPhotos} />}
             <button className="btn primary" disabled={busy || !topic.trim()}>{active.length === 0 ? '이걸로 시작하기' : '미션 추가하기'}</button>
           </form>
           {active.length > 0 && <p className="muted small">미션을 추가하면 오늘부터 그 미션도 해야 하루 완료예요.</p>}
@@ -1591,10 +1858,14 @@ function MissionTab({ user, group, member, reload }) {
         <h4>규칙</h4>
         <div>🎯 미션은 <b>최대 {MAX_MISSIONS}개</b>, <b>전부 해야</b> 하루 완료</div>
         <div>⏰ 매일 <b>자정(한국 시간)</b>까지 인증, 사진 필수</div>
-        <div>🏃 시작·끝 2장은 <b>최소 10분</b> 간격, 자정까지 끝 사진이 없으면 <b>시작만 함</b></div>
-        <div>✏️ 주제 변경은 <b>미션마다 한 달에 한 번</b>, 인증 방식은 <b>언제든지</b></div>
+        <div>📷 사진 1장: 한 번 찍으면 완료</div>
+        <div>🏃 시작·끝 2장: <b>최소 10분</b> 간격, 자정까지 끝 사진이 없으면 <b>시작만 함</b></div>
+        <div>🍽 여러 장: 하루 <b>최대 4장</b>, 정해 둔 <b>완료 기준(1~4장)</b> 이상 올리면 완료</div>
+        <div>✏️ 주제 변경은 <b>미션마다 한 달에 한 번</b>, 인증 방식·완료 기준은 <b>언제든지</b></div>
         <div>🗑 미션을 지워도 <b>지난 기록은 남아요</b></div>
         <div>🏖 휴일은 <b>한 주(월~일)에 한 번</b>, 당일에만 쓰고 취소 가능 (인증한 날은 못 씀)</div>
+        <div>🚫 방장이 <b>무효 처리</b>한 날은 놓친 날이 돼요 (최근 7일)</div>
+        <p className="muted small">자세한 내용은 설정 → 📖 사용법 · 규칙에서 볼 수 있어요.</p>
       </section>
     </>
   );
@@ -1678,31 +1949,47 @@ function UsageGuide({ onBack }) {
           <ol>
             <li><b>회원가입</b>: 이메일과 비밀번호로 가입하고, 메일의 확인 링크를 눌러요 (노트북에서 눌러도 돼요)</li>
             <li><b>닉네임</b>: 친구들에게 보일 이름을 정해요</li>
-            <li><b>그룹</b>: 새 그룹을 만들거나, 친구에게 받은 <b>초대코드</b>로 참여해요</li>
-            <li><b>미션 정하기</b>: 아래 <b>🎯 내 미션</b> 탭에서 미션을 정해요</li>
-            <li><b>앱 설치</b>: 설정 → 개인 설정 → 앱으로 설치하기를 따라 하면 홈 화면에 아이콘이 생겨요</li>
+            <li><b>그룹</b>: 새 그룹을 만들거나, 친구에게 받은 <b>초대코드</b>로 참여해요. 그룹을 만든 사람이 <b>👑 방장</b>이에요</li>
+            <li><b>미션 정하기</b>: <b>🎯 내 미션</b> 탭에서 미션(최대 3개)과 인증 방식을 정해요</li>
+            <li><b>앱 설치</b>: 설정 → 👤 개인 설정 → 앱으로 설치하기를 따라 하면 홈 화면에 아이콘이 생겨요</li>
           </ol>
         </GuideSection>
 
-        <GuideSection title="📷 매일 인증하기">
+        <GuideSection title="✅ 하루 완료 기준">
           <ul>
-            <li><b>🏠 오늘</b> 탭에서 미션마다 인증 버튼을 눌러 사진을 찍어요</li>
-            <li>매일 <b>한국 시간 자정</b>까지 인증해야 해요. 위쪽 시계가 남은 시간이에요</li>
-            <li>미션이 여러 개면 <b>전부 해야</b> 그날 완료예요</li>
-            <li>사진은 <b>필수</b>, 미션마다 <b>하루 한 번</b>이에요. 한 줄 메모도 남길 수 있어요</li>
-            <li>인증한 사진은 지우거나 고칠 수 없어요</li>
-            <li>사진 속 위치(GPS) 정보는 자동으로 지워지고, <b>같은 그룹 사람만</b> 볼 수 있어요</li>
+            <li>매일 <b>한국 시간 자정</b>까지 인증해야 해요. 🏠 오늘 탭 위쪽 시계가 남은 시간이에요</li>
+            <li>미션이 여러 개면 <b>전부 완료해야</b> 그날 완료예요</li>
+            <li>미션 하나가 "완료"가 되는 때는 인증 방식마다 달라요
+              <ul>
+                <li><b>📷 사진 1장</b>: 사진 1장을 올리면 완료</li>
+                <li><b>🏃 시작·끝 2장</b>: 시작 사진을 올리고 10분 이상 지나 <b>끝 사진까지</b> 올리면 완료</li>
+                <li><b>🍽 여러 장</b>: 미션에 정해 둔 <b>완료 기준(1~4장) 이상</b> 올리면 완료. 예) 기준 2장이면 아침·점심 2장을 올린 순간 완료</li>
+              </ul>
+            </li>
+            <li>자정이 지나면 날짜가 바뀌어서 어제 미션은 더 이상 인증할 수 없어요</li>
+            <li>시각은 <b>서버 기준</b>이라 휴대폰 시계를 바꿔도 소용없어요</li>
           </ul>
         </GuideSection>
 
-        <GuideSection title="🏃 인증 방식 (사진 1장 / 시작·끝 2장)">
+        <GuideSection title="📷 인증 방식 자세히">
           <ul>
-            <li><b>📷 사진 1장</b>: 한 번 찍으면 완료. 물 마시기, 영양제 같은 미션</li>
-            <li><b>🏃 시작·끝 2장</b>: 시작할 때 1장, 끝날 때 1장. 운동, 공부 같은 미션</li>
-            <li>시작·끝 2장은 시작하고 <b>10분이 지나야</b> 끝 사진을 올릴 수 있어요</li>
-            <li>자정까지 끝 사진이 없으면 <b>△ 시작만 함</b>으로 남고, 완료로 치지 않아요</li>
-            <li>걸린 시간(⏱)이 자동으로 기록돼요. 시각은 서버 기준이라 휴대폰 시계를 바꿔도 소용없어요</li>
-            <li>인증 방식은 <b>언제든지</b> 바꿀 수 있어요 (단, 시작 사진만 올린 상태에서는 끝 사진을 올린 뒤에)</li>
+            <li><b>📷 사진 1장</b>: 물 마시기, 영양제처럼 한 번이면 되는 미션. 한 줄 메모도 남길 수 있어요</li>
+            <li><b>🏃 시작·끝 2장</b>: 운동, 공부처럼 시간이 걸리는 미션
+              <ul>
+                <li>진행 중에는 <b>⏱ 경과 시간 스톱워치</b>가 움직이고, 친구 목록에도 "🏃 25분째"가 보여요</li>
+                <li>완료하면 <b>걸린 시간과 시작·끝 시각</b>이 남아요 (예: 1시간 12분 · 18:05 → 19:17)</li>
+                <li>자정까지 끝 사진이 없으면 <b>△ 시작만 함</b>으로 남고 완료로 치지 않아요</li>
+              </ul>
+            </li>
+            <li><b>🍽 여러 장</b>: 식단처럼 횟수가 그때그때 다른 미션
+              <ul>
+                <li>먹을 때마다 <b>＋ 사진 추가</b>, 하루 <b>최대 4장</b>, 사진마다 <b>메모</b> (예: 점심 · 샐러드)</li>
+                <li>그날 안에는 사진을 눌러서 <b>메모를 고치거나 지울 수</b> 있어요</li>
+              </ul>
+            </li>
+            <li>인증 방식과 완료 기준은 <b>언제든지</b> 바꿀 수 있어요 (단, 오늘 완료 전인 인증이 있으면 완료한 뒤에)</li>
+            <li>사진 1장·시작·끝 2장 인증은 올린 뒤 지우거나 고칠 수 없어요</li>
+            <li>사진 칸을 누르면 휴대폰 카메라가 바로 켜져요. 사진 속 위치(GPS) 정보는 자동으로 지워져요</li>
           </ul>
         </GuideSection>
 
@@ -1717,21 +2004,33 @@ function UsageGuide({ onBack }) {
 
         <GuideSection title="🏖 휴일">
           <ul>
-            <li>한 주(<b>월요일 ~ 일요일</b>)에 <b>한 번</b> 쓸 수 있어요</li>
-            <li>쓰는 법: <b>🏠 오늘</b> 탭 내 카드 아래 <b>🏖 오늘 휴일 쓰기</b> 버튼</li>
-            <li><b>당일에만</b> 쓸 수 있고, 지난 날짜에는 못 써요</li>
-            <li>그날 안에는 <b>휴일 취소하고 인증하기</b>로 취소할 수 있어요</li>
-            <li>그날 인증(시작 사진 포함)을 하나라도 했으면 못 써요</li>
+            <li>한 주(<b>월요일 ~ 일요일</b>)에 <b>한 번</b>, 그날 전체를 쉬는 날로 쓸 수 있어요</li>
+            <li>쓰는 법: <b>🏠 오늘</b> 탭 내 카드 아래 파란 <b>🏖 오늘 휴일 쓰기</b> 버튼</li>
+            <li><b>당일에만</b> 쓸 수 있고, 지난 날짜에는 못 써요. 그날 안에는 <b>휴일 취소하고 인증하기</b>로 취소할 수 있어요</li>
+            <li>그날 인증(시작 사진, 여러 장 중 한 장 포함)을 하나라도 했으면 못 써요</li>
             <li>휴일은 <b>놓친 날로 치지 않고</b>, <b>연속 기록도 이어져요</b>. 벌칙 룰렛에서도 빠져요</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection title="🚫 무효 처리 · 🤔 의심">
+          <ul>
+            <li>거짓 인증이 의심되면, <b>📅 기록</b> 탭에서 그 사람의 그날을 열어요 (그룹 달력의 날짜, 또는 사람 달력의 날짜)</li>
+            <li><b>멤버</b>: <b>🤔 의심돼요</b>를 누를 수 있어요. 다시 누르면 취소. 누가 의심했는지 모두 볼 수 있어요 (내 인증에는 못 눌러요)</li>
+            <li><b>방장</b>: <b>🚫 이날 무효 처리</b>로 그 사람의 <b>그날 전체</b>를 무효로 만들 수 있어요. 사유는 적어도 되고 안 적어도 돼요</li>
+            <li>무효가 된 날은 <b>놓친 날</b>이 돼요. 연속 기록이 끊기고, 벌칙 룰렛의 놓친 횟수에도 들어가요</li>
+            <li>사진은 지워지지 않고, <b>누가 무효 처리했는지</b> 모두에게 보여요</li>
+            <li>무효 처리된 사람은 🏠 오늘 탭 위쪽에 <b>"🚫 방장이 무효 처리했어요"</b> 안내가 떠요</li>
+            <li>무효 처리·취소와 의심 표시는 <b>오늘 포함 최근 7일</b> 안의 날짜만 할 수 있어요. 휴일인 날은 무효 처리할 수 없어요</li>
+            <li>이미 돌린 벌칙 룰렛 결과는 바뀌지 않아요</li>
           </ul>
         </GuideSection>
 
         <GuideSection title="📅 기록 보기">
           <ul>
             <li><b>📅 기록</b> 탭 위쪽에서 <b>모두 / 나 / 친구</b>를 골라요</li>
-            <li><b>모두</b>: 그룹 달력. 색이 진할수록 많이 완료한 날이고, 날짜를 누르면 그날 모두의 인증이 나와요</li>
-            <li><b>사람</b>: 그 사람의 달력과 날짜별 기록 목록. 달력 날짜를 누르면 미션별 인증을 볼 수 있어요</li>
-            <li>달력 표시: <b>✓</b> 전부 완료 · <b>△</b> 일부만 · <b>✕</b> 놓침 · <b>🏖</b> 휴일</li>
+            <li><b>모두</b>: 그룹 달력. 색이 진할수록 많이 완료한 날이고, 날짜를 누르면 그날 모두의 미션별 인증이 나와요</li>
+            <li><b>사람</b>: 그 사람의 달력과 날짜별 기록 목록 (<b>10일씩 페이지</b>, 아래 ‹ 최근 / 예전 › 버튼)</li>
+            <li>달력 표시: <b>✓</b> 전부 완료 · <b>△</b> 일부만 · <b>✕</b> 놓침 · <b>🏖</b> 휴일 · <b>🚫</b> 무효</li>
             <li>🔥 연속 일수는 미션을 전부 완료한 날이 이어진 수예요 (휴일은 세지 않지만 끊기지도 않아요)</li>
           </ul>
         </GuideSection>
@@ -1743,7 +2042,7 @@ function UsageGuide({ onBack }) {
             <li>댓글은 <b>200자</b>까지, 수정은 안 되고 지우고 다시 쓸 수 있어요</li>
             <li>내가 쓴 댓글, 그리고 <b>내 사진에 달린 댓글</b>은 ✕로 지울 수 있어요</li>
             <li>사진 옆 <b>💬 2 ❤️ 1</b>은 댓글 수와 응원 수예요</li>
-            <li>내 사진에 새 댓글이 달리면 <b>🏠 오늘</b> 탭 위쪽에 <b>"💬 내 사진에 새 댓글"</b>이 떠요 (알림은 오지 않아요)</li>
+            <li>내 사진에 새 댓글이 달리면 <b>🏠 오늘</b> 탭 위쪽에 <b>"💬 내 사진에 새 댓글"</b>이 떠요 (휴대폰 알림은 오지 않아요)</li>
             <li>같은 그룹 사람만 보고 쓸 수 있어요</li>
           </ul>
         </GuideSection>
@@ -1753,18 +2052,18 @@ function UsageGuide({ onBack }) {
             <li><b>벌칙 목록</b>은 멤버 누구나 추가하고 지울 수 있어요</li>
             <li>룰렛은 <b>방장</b>만 돌릴 수 있어요</li>
             <li>돌릴 때 <b>기간</b>(시작~끝 날짜)과 <b>후보 방식</b>을 골라요. 오늘은 빼고 어제까지 놓친 날을 세요</li>
+            <li>놓친 날 = 미션을 다 못 한 날 + <b>무효 처리된 날</b> (휴일은 빠져요)</li>
             <li><b>놓친 만큼 칸 차지</b>: 놓친 사람 모두 후보, 많이 놓칠수록 걸릴 확률이 커져요</li>
             <li><b>가장 많이 놓친 사람만</b>: 동점이면 같은 확률이에요</li>
-            <li>① 걸릴 사람 → ② 벌칙 순서로 돌아가고, 결과는 <b>지난 결과</b>에 남아요</li>
-            <li>놓친 사람이 없으면 <b>🎉 모두 성공</b>으로 기록돼요</li>
+            <li>① 걸릴 사람 → ② 벌칙 순서로 돌아가고, 결과는 <b>지난 결과</b>에 남아요. 놓친 사람이 없으면 <b>🎉 모두 성공</b></li>
             <li>사람과 벌칙은 <b>서버가 무작위로</b> 뽑아서 조작할 수 없어요</li>
           </ul>
         </GuideSection>
 
         <GuideSection title="👑 방장">
           <ul>
-            <li>그룹을 만든 사람이 방장이에요</li>
-            <li>방장만 <b>멤버 내보내기</b>, <b>방장 넘기기</b>, <b>벌칙 룰렛 돌리기</b>를 할 수 있어요 (설정 탭 멤버 목록)</li>
+            <li>그룹을 만든 사람이 방장이에요. 이름 옆에 <b>👑 방장</b>이 붙어요</li>
+            <li>방장만 할 수 있는 것: <b>멤버 내보내기</b>, <b>방장 넘기기</b> (설정 탭 멤버 목록), <b>벌칙 룰렛 돌리기</b>, <b>인증 무효 처리</b></li>
             <li>내보내진 멤버는 그 그룹의 미션과 기록이 지워져요</li>
             <li>방장이 나가거나 탈퇴하면 가장 먼저 들어온 멤버가 자동으로 방장이 돼요</li>
           </ul>
@@ -1772,7 +2071,7 @@ function UsageGuide({ onBack }) {
 
         <GuideSection title="⚙️ 설정 · 계정">
           <ul>
-            <li><b>개인 설정</b>: 화면 모드(라이트/다크/휴대폰 설정), 앱 설치 방법, 로그아웃, 회원 탈퇴</li>
+            <li><b>👤 개인 설정</b>: 화면 모드(라이트 / 다크 / 휴대폰 설정 따라가기), 앱 설치 방법(아이폰·갤럭시), 로그아웃, 회원 탈퇴</li>
             <li><b>그룹 나가기</b>: 그 그룹의 내 미션과 기록이 지워져요</li>
             <li><b>회원 탈퇴</b>: 모든 그룹에서 나가고, 미션·기록·사진이 모두 지워져요 (되돌릴 수 없어요)</li>
             <li>비밀번호를 잊었으면 로그인 화면의 <b>비밀번호를 잊었어요</b>를 눌러요</li>
@@ -1781,11 +2080,12 @@ function UsageGuide({ onBack }) {
 
         <GuideSection title="❓ 자주 묻는 질문">
           <ul>
+            <li><b>식단은 언제 성공이에요?</b> 🍽 여러 장 미션에 정해 둔 완료 기준 장수 이상을 올리면 그날 성공이에요. 기준은 🎯 내 미션 탭에서 1~4장 중에 바꿀 수 있어요</li>
+            <li><b>친구가 거짓 인증을 한 것 같아요</b>: 기록 탭에서 그날을 열고 🤔 의심돼요를 눌러 주세요. 방장이 보고 무효 처리할 수 있어요</li>
             <li><b>새 기능이 안 보여요</b>: 앱을 완전히 닫았다가 다시 열어 주세요</li>
             <li><b>아이폰에서 로그인이 풀려요</b>: 홈 화면 앱과 Safari는 로그인이 따로예요. 쓰는 쪽에서 로그인해 주세요</li>
             <li><b>가입 메일이 안 와요</b>: 메일 발송이 시간당 몇 통으로 제한돼 있어요. 스팸함을 보거나 조금 뒤에 다시 보내 주세요</li>
-            <li><b>사진 칸을 누르면 카메라가 바로 켜져요</b>: 그 자리에서 찍어 인증하도록 만든 거예요</li>
-            <li><b>자정이 지나면?</b>: 날짜가 바뀌어서 어제 미션은 더 이상 인증할 수 없어요</li>
+            <li><b>휴대폰 알림은 안 와요?</b> 아직은 없어요. 새 댓글·무효 처리는 앱을 열면 오늘 탭 위쪽에 보여요</li>
           </ul>
         </GuideSection>
       </section>
@@ -2008,7 +2308,7 @@ function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onL
       </header>
 
       {tab === 'today' && <TodayTab user={user} group={group} board={board} reload={reload} goMission={() => setTab('mission')} />}
-      {tab === 'records' && <RecordsTab user={user} group={group} board={board} />}
+      {tab === 'records' && <RecordsTab user={user} group={group} board={board} reload={reload} />}
       {tab === 'penalty' && <PenaltyTab user={user} group={group} board={board} />}
       {tab === 'mission' && <MissionTab user={user} group={group} member={me} reload={reload} />}
       {tab === 'settings' && (

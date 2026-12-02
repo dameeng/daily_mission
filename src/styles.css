@@ -321,6 +321,50 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .stopwatch-label { font-size: 12px; color: var(--muted); }
 .running-line { font-size: 12px; color: var(--primary); font-weight: 600; margin-top: 2px; }
 
+/* 여러 장 인증 */
+.multi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.multi-thumb, .multi-add {
+  font: inherit; border: none; padding: 0; cursor: pointer; aspect-ratio: 1; border-radius: 12px; overflow: hidden; position: relative;
+  background: var(--sunken); color: var(--muted);
+}
+.multi-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.multi-time { position: absolute; top: 4px; left: 4px; font-size: 10px; font-weight: 700; color: #fff; background: rgba(0, 0, 0, 0.45); padding: 1px 5px; border-radius: 6px; }
+.multi-memo {
+  position: absolute; left: 0; right: 0; bottom: 0; font-size: 10px; color: #fff; background: rgba(0, 0, 0, 0.5);
+  padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.multi-add { border: 2px dashed var(--line-strong); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.multi-add b { font-size: 22px; color: var(--primary); }
+.multi-add span { font-size: 11px; }
+.social-link { align-self: flex-start; display: flex; gap: 8px; align-items: center; padding: 0; }
+.min-photos { display: flex; flex-direction: column; gap: 8px; }
+.mode-pick { grid-template-columns: repeat(3, 1fr); }
+.mode b { font-size: 14px; }
+.mode span { font-size: 11px; }
+
+/* 기록 목록 페이지 */
+.pager { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; }
+.pager-nums { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: center; }
+.pager-num { font: inherit; font-size: 13px; min-width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+.pager-num.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+/* 무효 처리 · 의심 표시 */
+.badge.rejected { background: var(--danger-soft); color: #d63031; white-space: nowrap; }
+.dot.rejected { background: #d63031; }
+.day.rejected { background: var(--danger-soft); color: #d63031; }
+.day.rejected .mark { font-size: 12px; right: 50%; bottom: 50%; transform: translate(50%, 60%); }
+.judge { display: flex; flex-direction: column; gap: 6px; }
+.judge-rejected { font-size: 13px; color: #d63031; background: var(--danger-soft); border-radius: 10px; padding: 8px 10px; }
+.judge-flags { font-size: 12px; color: #b7791f; }
+.judge-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.btn.flag-on { background: var(--warn-soft); color: #b7791f; }
+.rejected-notice {
+  border: 1.5px solid #d63031; background: var(--danger-soft); border-radius: var(--radius); padding: 12px 16px;
+  display: flex; flex-direction: column; gap: 6px; font-size: 14px;
+}
+.rejected-notice .btn { align-self: flex-end; }
+:root[data-theme='dark'] .badge.rejected, :root[data-theme='dark'] .judge-rejected, :root[data-theme='dark'] .day.rejected { color: #ff8a8a; }
+
 /* 댓글 · 응원 */
 .social { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 12px; }
 .reactions { display: flex; gap: 8px; flex-wrap: wrap; }

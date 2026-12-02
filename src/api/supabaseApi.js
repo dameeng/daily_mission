@@ -43,6 +43,7 @@ const toMission = (m) => ({
   userId: m.user_id,
   topic: m.topic,
   photoMode: m.photo_mode || 'single',
+  minPhotos: m.min_photos || 1,
   topicChangedAt: m.topic_changed_at,
   deletedAt: m.deleted_at || null,
   createdAt: m.created_at,
@@ -51,8 +52,10 @@ const toMission = (m) => ({
     .map((h) => ({ topic: h.topic, photoMode: h.photo_mode, until: h.until })),
 });
 const MISSION_COLS = '*, mission_topic_history(topic, photo_mode, until)';
-const CHECKIN_COLS = 'id, mission_id, user_id, check_date, photo_path, start_photo_path, started_at, completed_at, memo, created_at';
-const photoPaths = (rows) => rows.flatMap((c) => [c.photo_path, c.start_photo_path]);
+const CHECKIN_COLS =
+  'id, mission_id, user_id, check_date, photo_path, start_photo_path, started_at, completed_at, memo, created_at, multi, checkin_photos(id, photo_path, memo, created_at)';
+const photoPaths = (rows) =>
+  rows.flatMap((c) => [c.photo_path, c.start_photo_path, ...(c.checkin_photos || []).map((p) => p.photo_path)]);
 
 /** 비공개 저장소 사진 경로들을 1시간짜리 보기 주소로 바꾼다 */
 async function signPhotos(paths) {
@@ -73,6 +76,11 @@ const toCheckin = (c, urls) => ({
   completedAt: c.completed_at,
   memo: c.memo || '',
   createdAt: c.created_at,
+  multi: !!c.multi,
+  // 여러 장 인증의 사진들 (올린 순서)
+  photos: (c.checkin_photos || [])
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .map((p) => ({ id: p.id, photo: urls[p.photo_path] || '', memo: p.memo || '', createdAt: p.created_at })),
 });
 
 const toResult = (r) => ({
@@ -218,10 +226,12 @@ export const api = {
   // ----- 현황판 -----
   board: async (groupId) => {
     const today = todayKST();
-    const [members, missions, holidays] = await Promise.all([
+    const [members, missions, holidays, rejections, flags] = await Promise.all([
       supabase.from('group_members').select('user_id, joined_at, profiles(id, nickname)').eq('group_id', groupId).order('joined_at').then(check),
       supabase.from('missions').select(MISSION_COLS).eq('group_id', groupId).order('created_at').then(check),
       supabase.from('holidays').select('user_id, holiday_date').eq('group_id', groupId).gte('holiday_date', addDays(today, -400)).then(check),
+      supabase.from('day_rejections').select('user_id, day, reason, rejected_by, created_at').eq('group_id', groupId).gte('day', addDays(today, -400)).then(check),
+      supabase.from('day_flags').select('user_id, day, flagged_by').eq('group_id', groupId).gte('day', addDays(today, -8)).then(check),
     ]);
 
     const missionIds = missions.map((m) => m.id);
@@ -252,29 +262,90 @@ export const api = {
           todays.filter((c) => mine.some((m) => m.id === c.mission_id)).map((c) => [c.mission_id, toCheckin(c, urls)])
         ),
         holidays: holidays.filter((h) => h.user_id === row.user_id).map((h) => h.holiday_date),
+        rejections: rejections
+          .filter((r) => r.user_id === row.user_id)
+          .map((r) => ({ day: r.day, reason: r.reason, rejectedBy: r.rejected_by, createdAt: r.created_at })),
+        flags: flags.filter((f) => f.user_id === row.user_id).map((f) => ({ day: f.day, flaggedBy: f.flagged_by })),
       };
     });
   },
 
+  // ----- 무효 처리 · 의심 표시 (규칙은 서버 함수가 검사) -----
+  rejectDay: async (_userId, groupId, targetId, day, reason = '') => {
+    if (reason.length > 100) throw new ApiError('사유는 100자 이하로 해 주세요');
+    check(await supabase.rpc('reject_day', { p_group: groupId, p_user: targetId, p_day: day, p_reason: reason.trim() || null }));
+  },
+  cancelReject: async (_userId, groupId, targetId, day) => {
+    check(await supabase.rpc('cancel_reject', { p_group: groupId, p_user: targetId, p_day: day }));
+  },
+  toggleFlag: async (_userId, groupId, targetId, day) => {
+    check(await supabase.rpc('toggle_flag', { p_group: groupId, p_user: targetId, p_day: day }));
+  },
+
   // ----- 미션 -----
   /** 미션 추가 (최대 3개는 서버 트리거가 검사) */
-  addMission: async (userId, groupId, topic, photoMode = 'single') => {
+  addMission: async (userId, groupId, topic, photoMode = 'single', minPhotos = 1) => {
     const t = topic.trim();
     if (!t) throw new ApiError('미션 주제를 입력해 주세요');
     if (t.length > 50) throw new ApiError('주제는 50자 이하로 해 주세요');
     return toMission(
-      check(await supabase.from('missions').insert({ group_id: groupId, user_id: userId, topic: t, photo_mode: photoMode }).select(MISSION_COLS).single())
+      check(
+        await supabase
+          .from('missions')
+          .insert({ group_id: groupId, user_id: userId, topic: t, photo_mode: photoMode, min_photos: minPhotos })
+          .select(MISSION_COLS)
+          .single()
+      )
     );
   },
 
-  /** 미션 주제·인증 방식 변경 (미션마다 한 달에 한 번, 서버 트리거가 검사) */
-  updateMission: async (_userId, missionId, topic, photoMode) => {
+  /** 미션 고치기: 주제는 한 달에 한 번, 인증 방식·최소 장수는 언제든지 (서버 트리거가 검사) */
+  updateMission: async (_userId, missionId, topic, photoMode, minPhotos) => {
     const t = topic.trim();
     if (!t) throw new ApiError('미션 주제를 입력해 주세요');
     if (t.length > 50) throw new ApiError('주제는 50자 이하로 해 주세요');
-    return toMission(
-      check(await supabase.from('missions').update({ topic: t, photo_mode: photoMode }).eq('id', missionId).select(MISSION_COLS).single())
+    const patch = { topic: t, photo_mode: photoMode };
+    if (minPhotos !== undefined) patch.min_photos = minPhotos;
+    return toMission(check(await supabase.from('missions').update(patch).eq('id', missionId).select(MISSION_COLS).single()));
+  },
+
+  // ----- 여러 장 인증 -----
+  /** 사진 한 장 추가 (하루 최대 4장은 서버가 검사). 오늘 인증 줄이 없으면 먼저 만든다 */
+  addMultiPhoto: async (_userId, missionId, photo, memo = '') => {
+    if (memo.length > 100) throw new ApiError('메모는 100자 이하로 해 주세요');
+    let row = check(
+      await supabase.from('checkins').select('id').eq('mission_id', missionId).eq('check_date', todayKST()).maybeSingle()
     );
+    if (!row) {
+      const res = await supabase.from('checkins').insert({ mission_id: missionId }).select('id').single();
+      if (res.error?.code === '23505') {
+        row = check(await supabase.from('checkins').select('id').eq('mission_id', missionId).eq('check_date', todayKST()).single());
+      } else {
+        row = check(res);
+      }
+    }
+    const path = await uploadPhoto(photo, 'multi');
+    const res = await supabase.from('checkin_photos').insert({ checkin_id: row.id, photo_path: path, memo: memo.trim() || null });
+    if (res.error) {
+      await supabase.storage.from(BUCKET).remove([path]);
+      check(res);
+    }
+  },
+
+  /** 사진 메모 고치기 (오늘만, 서버가 검사) */
+  updateMultiPhotoMemo: async (_userId, _checkinId, photoId, memo = '') => {
+    if (memo.length > 100) throw new ApiError('메모는 100자 이하로 해 주세요');
+    const res = check(await supabase.from('checkin_photos').update({ memo: memo.trim() || null }).eq('id', photoId).select('id'));
+    if (res.length === 0) throw new ApiError('고칠 수 없는 사진이에요');
+  },
+
+  /** 사진 지우기 (오늘만). 다 지우면 그날 인증도 없어진다 */
+  deleteMultiPhoto: async (_userId, _checkinId, photoId) => {
+    const p = check(await supabase.from('checkin_photos').select('photo_path').eq('id', photoId).maybeSingle());
+    if (!p) throw new ApiError('사진을 찾을 수 없어요');
+    const res = check(await supabase.from('checkin_photos').delete().eq('id', photoId).select('id'));
+    if (res.length === 0) throw new ApiError('지울 수 없는 사진이에요');
+    await supabase.storage.from(BUCKET).remove([p.photo_path]);
   },
 
   /** 미션 지우기 (지난 기록은 남는다) */

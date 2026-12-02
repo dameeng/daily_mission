@@ -3,6 +3,7 @@
 //   - 그날 해야 하는 미션 = 그날 이전에 만들었고, 그날 이후에 지운(또는 안 지운) 미션
 //   - 전부 완료 → done / 휴일 → holiday / 오늘인데 아직 → pending
 //   - 지난날 일부만 → partial (놓친 날로 침) / 하나도 안 함 → missed
+//   - 방장이 무효 처리 → rejected (놓친 날로 침, 연속 기록 끊김)
 //   - 연속 일수: 완료한 날을 센다. 휴일은 세지 않지만 끊기지도 않는다
 // 서버의 missed_counts 함수와 같은 규칙이다.
 // =====================================================================
@@ -24,6 +25,8 @@ export function memberDay(member, d, today = todayKST()) {
   if (member.holidaySet.has(d)) return { status: 'holiday', required, doneCount: 0 };
   if (required.length === 0) return { status: 'none', required, doneCount: 0 };
   const doneCount = required.filter((m) => member.doneSets[m.id]?.has(d)).length;
+  // 방장이 무효 처리한 날은 인증과 상관없이 놓친 날
+  if (member.rejectionByDay[d]) return { status: 'rejected', required, doneCount, rejection: member.rejectionByDay[d] };
   let status;
   if (doneCount === required.length) status = 'done';
   else if (d === today) status = 'pending';
@@ -48,10 +51,15 @@ function streakOf(member, today) {
 export function enrichMember(raw, today = todayKST()) {
   const doneSets = Object.fromEntries(Object.entries(raw.done || {}).map(([k, v]) => [k, new Set(v)]));
   const holidaySet = new Set(raw.holidays || []);
+  const rejectionByDay = Object.fromEntries((raw.rejections || []).map((r) => [r.day, r]));
+  const flagsByDay = {};
+  for (const f of raw.flags || []) (flagsByDay[f.day] ||= []).push(f.flaggedBy);
   const member = {
     ...raw,
     doneSets,
     holidaySet,
+    rejectionByDay, // 방장이 무효 처리한 날 { day: { reason, rejectedBy, createdAt } }
+    flagsByDay, // 의심 표시 { day: [표시한 사람 id] }
     active: raw.missions.filter((m) => !m.deletedAt),
   };
   member.day = (d) => memberDay(member, d, today);
