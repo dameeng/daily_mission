@@ -4,7 +4,7 @@
 // 제약조건과 트리거가 서버에서 검사한다. 여기서는 결과를 화면용 모양으로 바꿀 뿐이다.
 // =====================================================================
 import { createClient } from '@supabase/supabase-js';
-import { todayKST, addDays, calcStreak } from '../lib/date';
+import { todayKST, addDays } from '../lib/date';
 
 const BUCKET = 'checkin-photos';
 const NEW_MEMBER = '새 멤버'; // schema.sql 의 handle_new_user 기본 닉네임
@@ -44,6 +44,7 @@ const toMission = (m) => ({
   topic: m.topic,
   photoMode: m.photo_mode || 'single',
   topicChangedAt: m.topic_changed_at,
+  deletedAt: m.deleted_at || null,
   createdAt: m.created_at,
   history: (m.mission_topic_history || [])
     .sort((a, b) => a.until.localeCompare(b.until))
@@ -208,9 +209,10 @@ export const api = {
   // ----- 현황판 -----
   board: async (groupId) => {
     const today = todayKST();
-    const [members, missions] = await Promise.all([
+    const [members, missions, holidays] = await Promise.all([
       supabase.from('group_members').select('user_id, joined_at, profiles(id, nickname)').eq('group_id', groupId).order('joined_at').then(check),
-      supabase.from('missions').select(MISSION_COLS).eq('group_id', groupId).then(check),
+      supabase.from('missions').select(MISSION_COLS).eq('group_id', groupId).order('created_at').then(check),
+      supabase.from('holidays').select('user_id, holiday_date').eq('group_id', groupId).gte('holiday_date', addDays(today, -400)).then(check),
     ]);
 
     const missionIds = missions.map((m) => m.id);
@@ -227,32 +229,65 @@ export const api = {
     const todays = checkins.filter((c) => c.check_date === today);
     const urls = await signPhotos(photoPaths(todays));
 
+    // 화면에서 lib/day.js 의 enrichMember 로 하루 상태·연속 일수를 계산한다
     return members.map((row) => {
-      const m = missions.find((x) => x.user_id === row.user_id);
-      // 완료한 날만 (시작만 한 날은 빼서 연속 기록이 끊기게)
-      const mine = m ? checkins.filter((c) => c.mission_id === m.id && c.photo_path) : [];
-      const t = todays.find((c) => c.mission_id === m?.id);
+      const mine = missions.filter((x) => x.user_id === row.user_id);
       return {
         user: toUser(row.profiles),
-        mission: m ? toMission(m) : null,
-        todayCheckin: t ? toCheckin(t, urls) : null,
-        dates: mine.map((c) => c.check_date),
-        streak: calcStreak(mine.map((c) => c.check_date)),
+        missions: mine.map(toMission),
+        // 미션별 완료한 날 (시작만 한 날은 빠짐)
+        done: Object.fromEntries(
+          mine.map((m) => [m.id, checkins.filter((c) => c.mission_id === m.id && c.photo_path).map((c) => c.check_date)])
+        ),
+        todayCheckins: Object.fromEntries(
+          todays.filter((c) => mine.some((m) => m.id === c.mission_id)).map((c) => [c.mission_id, toCheckin(c, urls)])
+        ),
+        holidays: holidays.filter((h) => h.user_id === row.user_id).map((h) => h.holiday_date),
       };
     });
   },
 
   // ----- 미션 -----
-  /** 미션 만들기, 또는 주제·인증 방식 변경 (변경 횟수는 서버 트리거가 한 달에 한 번으로 막는다) */
-  setTopic: async (userId, groupId, topic, photoMode = 'single') => {
+  /** 미션 추가 (최대 3개는 서버 트리거가 검사) */
+  addMission: async (userId, groupId, topic, photoMode = 'single') => {
     const t = topic.trim();
     if (!t) throw new ApiError('미션 주제를 입력해 주세요');
     if (t.length > 50) throw new ApiError('주제는 50자 이하로 해 주세요');
-    const existing = check(await supabase.from('missions').select('id').eq('group_id', groupId).eq('user_id', userId).maybeSingle());
-    const q = existing
-      ? supabase.from('missions').update({ topic: t, photo_mode: photoMode }).eq('id', existing.id)
-      : supabase.from('missions').insert({ group_id: groupId, user_id: userId, topic: t, photo_mode: photoMode });
-    return toMission(check(await q.select(MISSION_COLS).single()));
+    return toMission(
+      check(await supabase.from('missions').insert({ group_id: groupId, user_id: userId, topic: t, photo_mode: photoMode }).select(MISSION_COLS).single())
+    );
+  },
+
+  /** 미션 주제·인증 방식 변경 (미션마다 한 달에 한 번, 서버 트리거가 검사) */
+  updateMission: async (_userId, missionId, topic, photoMode) => {
+    const t = topic.trim();
+    if (!t) throw new ApiError('미션 주제를 입력해 주세요');
+    if (t.length > 50) throw new ApiError('주제는 50자 이하로 해 주세요');
+    return toMission(
+      check(await supabase.from('missions').update({ topic: t, photo_mode: photoMode }).eq('id', missionId).select(MISSION_COLS).single())
+    );
+  },
+
+  /** 미션 지우기 (지난 기록은 남는다) */
+  deleteMission: async (_userId, missionId) => {
+    check(await supabase.rpc('delete_mission', { p_mission: missionId }));
+  },
+
+  // ----- 휴일 -----
+  useHoliday: async (_userId, groupId) => check(await supabase.rpc('use_holiday', { p_group: groupId })),
+  cancelHoliday: async (_userId, groupId) => {
+    check(await supabase.rpc('cancel_holiday', { p_group: groupId }));
+  },
+
+  /** 한 사람의 이 그룹 인증 전부 (지운 미션 포함, 사진 포함) */
+  memberCheckins: async (groupId, userId) => {
+    const ms = check(await supabase.from('missions').select('id').eq('group_id', groupId).eq('user_id', userId));
+    if (ms.length === 0) return [];
+    const rows = check(
+      await supabase.from('checkins').select(CHECKIN_COLS).in('mission_id', ms.map((m) => m.id)).order('check_date')
+    );
+    const urls = await signPhotos(photoPaths(rows));
+    return rows.map((c) => toCheckin(c, urls));
   },
 
   // ----- 인증 -----

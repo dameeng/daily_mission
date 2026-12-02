@@ -5,12 +5,12 @@
 // 규칙(자정 마감, 사진 필수, 월 1회 주제 변경)은 supabase/schema.sql 과 동일하게 검사한다.
 // ※ 실제 서비스에서는 서버가 검사하므로 기기 시계를 바꿔도 우회할 수 없다.
 // =====================================================================
-import { todayKST, addDays, calcStreak, kstDate } from '../lib/date';
+import { todayKST, addDays, kstDate } from '../lib/date';
 import { placeholderPhoto } from '../lib/image';
 import { topicChangeStatus } from './rules';
 
 const KEY = 'daily-mission-db-v1';
-const empty = () => ({ users: [], groups: [], members: [], missions: [], checkins: [], penalties: [], results: [], session: null });
+const empty = () => ({ users: [], groups: [], members: [], missions: [], checkins: [], penalties: [], results: [], holidays: [], session: null });
 
 export class ApiError extends Error {}
 
@@ -54,11 +54,35 @@ function makeCode(db) {
 }
 
 const PHOTO_MODES = ['single', 'start_end'];
+const MAX_MISSIONS = 3;
+
+/** 그 날짜가 속한 주의 월요일 (월~일 기준) */
+function weekStart(ymd) {
+  const dow = new Date(`${ymd}T00:00:00Z`).getUTCDay(); // 0=일
+  return addDays(ymd, -((dow + 6) % 7));
+}
+
+function checkTopic(topic, photoMode) {
+  const t = topic.trim();
+  if (!t) throw new ApiError('미션 주제를 입력해 주세요');
+  if (t.length > 50) throw new ApiError('주제는 50자 이하로 해 주세요');
+  if (!PHOTO_MODES.includes(photoMode)) throw new ApiError('인증 방식을 골라 주세요');
+  return t;
+}
+
+/** 휴일인 날에는 인증할 수 없다 */
+function checkNotHoliday(db, mission, userId) {
+  const today = todayKST();
+  if (db.holidays.some((h) => h.groupId === mission.groupId && h.userId === userId && h.date === today)) {
+    throw new ApiError('오늘은 휴일이에요. 휴일을 취소하면 인증할 수 있어요');
+  }
+}
 const MIN_DURATION_MS = 10 * 60e3; // 시작·끝 사이 최소 10분
 
 function myMissionOrThrow(db, userId, missionId) {
   const m = db.missions.find((x) => x.id === missionId);
-  if (!m || m.userId !== userId) throw new ApiError('내 미션에만 인증할 수 있어요');
+  if (!m || m.userId !== userId || m.deletedAt) throw new ApiError('내 미션에만 인증할 수 있어요');
+  checkNotHoliday(db, m, userId);
   return m;
 }
 function checkPhoto(photo) {
@@ -71,15 +95,25 @@ function mockMissedCounts(db, groupId, start, end) {
   return db.members
     .filter((m) => m.groupId === groupId)
     .map((m) => {
-      const mission = db.missions.find((x) => x.groupId === groupId && x.userId === m.userId);
-      if (!mission) return null;
+      const missions = db.missions.filter((x) => x.groupId === groupId && x.userId === m.userId);
+      if (missions.length === 0) return null;
       const user = db.users.find((u) => u.id === m.userId);
-      const done = new Set(db.checkins.filter((c) => c.missionId === mission.id && c.photo).map((c) => c.checkDate));
-      const missionStart = kstDate(new Date(mission.createdAt));
-      let d = start > missionStart ? start : missionStart;
+      const holidays = new Set(db.holidays.filter((h) => h.groupId === groupId && h.userId === m.userId).map((h) => h.date));
+      const done = Object.fromEntries(
+        missions.map((x) => [x.id, new Set(db.checkins.filter((c) => c.missionId === x.id && c.photo).map((c) => c.checkDate))])
+      );
       const last = end < yesterday ? end : yesterday;
       let missed = 0;
-      while (d <= last) { if (!done.has(d)) missed++; d = addDays(d, 1); }
+      // 그날 해야 했던 미션 중 하나라도 완료가 아니면 놓친 날 (휴일 제외)
+      for (let d = start; d <= last; d = addDays(d, 1)) {
+        if (holidays.has(d)) continue;
+        const required = missions.filter((x) => {
+          const s = kstDate(new Date(x.createdAt));
+          const e = x.deletedAt ? kstDate(new Date(x.deletedAt)) : null;
+          return s <= d && (!e || e > d);
+        });
+        if (required.some((x) => !done[x.id].has(d))) missed++;
+      }
       return { userId: m.userId, name: user.nickname, missed };
     })
     .filter(Boolean);
@@ -160,7 +194,10 @@ export const api = {
       return g;
     }),
 
-  /** 그룹 현황판: 멤버별 미션, 오늘 인증, 연속 일수 */
+  /**
+   * 그룹 현황판 원본 데이터 (화면에서 lib/day.js 의 enrichMember 로 하루 상태·연속 일수를 계산)
+   * 멤버마다: 미션 전부(지운 것 포함), 미션별 완료 날짜, 오늘 인증, 휴일 날짜
+   */
   board: (groupId) =>
     run((db) => {
       const today = todayKST();
@@ -168,36 +205,42 @@ export const api = {
         .filter((m) => m.groupId === groupId)
         .map((m) => {
           const user = db.users.find((u) => u.id === m.userId);
-          const mission = db.missions.find((x) => x.groupId === groupId && x.userId === m.userId) || null;
-          // 완료한 날만 (시작만 한 날은 빼서 연속 기록이 끊기게)
-          const dates = mission ? db.checkins.filter((c) => c.missionId === mission.id && c.photo).map((c) => c.checkDate) : [];
-          const todayCheckin = mission
-            ? db.checkins.find((c) => c.missionId === mission.id && c.checkDate === today) || null
-            : null;
-          return { user, mission, todayCheckin, dates, streak: calcStreak(dates) };
+          const missions = db.missions
+            .filter((x) => x.groupId === groupId && x.userId === m.userId)
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+          const ids = new Set(missions.map((x) => x.id));
+          const mine = db.checkins.filter((c) => ids.has(c.missionId));
+          const done = Object.fromEntries(
+            missions.map((x) => [x.id, mine.filter((c) => c.missionId === x.id && c.photo).map((c) => c.checkDate)])
+          );
+          const todayCheckins = Object.fromEntries(mine.filter((c) => c.checkDate === today).map((c) => [c.missionId, c]));
+          const holidays = db.holidays.filter((h) => h.groupId === groupId && h.userId === m.userId).map((h) => h.date);
+          return { user, missions, done, todayCheckins, holidays };
         });
     }, false),
 
-  myMission: (userId, groupId) =>
-    run((db) => db.missions.find((x) => x.groupId === groupId && x.userId === userId) || null, false),
-
-  /** 미션 만들기, 또는 주제·인증 방식 변경 (변경은 달력 기준 한 달에 한 번) */
-  setTopic: (userId, groupId, topic, photoMode = 'single') =>
+  /** 미션 추가 (지운 미션 빼고 최대 3개, 추가한 날부터 집계) */
+  addMission: (userId, groupId, topic, photoMode = 'single') =>
     run((db) => {
-      const t = topic.trim();
-      if (!t) throw new ApiError('미션 주제를 입력해 주세요');
-      if (t.length > 50) throw new ApiError('주제는 50자 이하로 해 주세요');
-      if (!PHOTO_MODES.includes(photoMode)) throw new ApiError('인증 방식을 골라 주세요');
-      const m = db.missions.find((x) => x.groupId === groupId && x.userId === userId);
-      if (!m) {
-        const created = { id: uid(), groupId, userId, topic: t, photoMode, topicChangedAt: null, history: [], createdAt: new Date().toISOString() };
-        db.missions.push(created);
-        return created;
-      }
+      const t = checkTopic(topic, photoMode);
+      const active = db.missions.filter((x) => x.groupId === groupId && x.userId === userId && !x.deletedAt);
+      if (active.length >= MAX_MISSIONS) throw new ApiError(`미션은 최대 ${MAX_MISSIONS}개까지 만들 수 있어요`);
+      const m = { id: uid(), groupId, userId, topic: t, photoMode, topicChangedAt: null, deletedAt: null, history: [], createdAt: new Date().toISOString() };
+      db.missions.push(m);
+      return m;
+    }),
+
+  /** 미션 주제·인증 방식 변경 (미션마다 달력 기준 한 달에 한 번) */
+  updateMission: (userId, missionId, topic, photoMode) =>
+    run((db) => {
+      const t = checkTopic(topic, photoMode);
+      const m = db.missions.find((x) => x.id === missionId);
+      if (!m || m.userId !== userId) throw new ApiError('내 미션만 바꿀 수 있어요');
+      if (m.deletedAt) throw new ApiError('지운 미션은 바꿀 수 없어요');
       if (m.topic === t && (m.photoMode || 'single') === photoMode) return m;
       const status = topicChangeStatus(m);
       if (!status.canChange) {
-        throw new ApiError(`주제와 인증 방식은 한 달에 한 번만 바꿀 수 있어요. ${status.nextAvailable}부터 다시 바꿀 수 있어요.`);
+        throw new ApiError(`이 미션은 이번 달에 이미 바꿨어요. ${status.nextAvailable}부터 다시 바꿀 수 있어요.`);
       }
       m.history = [...(m.history || []), { topic: m.topic, photoMode: m.photoMode || 'single', until: new Date().toISOString() }];
       m.topic = t;
@@ -205,6 +248,46 @@ export const api = {
       m.topicChangedAt = new Date().toISOString();
       return m;
     }),
+
+  /** 미션 지우기: 지운 날짜만 적고 지난 기록은 남긴다 */
+  deleteMission: (userId, missionId) =>
+    run((db) => {
+      const m = db.missions.find((x) => x.id === missionId);
+      if (!m || m.userId !== userId || m.deletedAt) throw new ApiError('내 미션만 지울 수 있어요');
+      m.deletedAt = new Date().toISOString();
+    }),
+
+  /** 오늘을 휴일로 (한 주 월~일에 한 번, 당일만, 오늘 인증한 게 없을 때) */
+  useHoliday: (userId, groupId) =>
+    run((db) => {
+      const today = todayKST();
+      const mine = db.missions.filter((x) => x.groupId === groupId && x.userId === userId);
+      if (!mine.some((x) => !x.deletedAt)) throw new ApiError('미션이 있어야 휴일을 쓸 수 있어요');
+      const hs = db.holidays.filter((h) => h.groupId === groupId && h.userId === userId);
+      if (hs.some((h) => h.date === today)) throw new ApiError('오늘은 이미 휴일이에요');
+      const ids = new Set(mine.map((x) => x.id));
+      if (db.checkins.some((c) => ids.has(c.missionId) && c.checkDate === today)) throw new ApiError('오늘 이미 인증해서 휴일을 쓸 수 없어요');
+      const week = weekStart(today);
+      if (hs.some((h) => weekStart(h.date) === week)) throw new ApiError('이번 주(월~일)에는 이미 휴일을 썼어요');
+      db.holidays.push({ groupId, userId, date: today, createdAt: new Date().toISOString() });
+      return today;
+    }),
+
+  /** 오늘 쓴 휴일 취소 */
+  cancelHoliday: (userId, groupId) =>
+    run((db) => {
+      const today = todayKST();
+      const before = db.holidays.length;
+      db.holidays = db.holidays.filter((h) => !(h.groupId === groupId && h.userId === userId && h.date === today));
+      if (db.holidays.length === before) throw new ApiError('오늘 쓴 휴일이 없어요');
+    }),
+
+  /** 한 사람의 이 그룹 인증 전부 (지운 미션 포함, 사진 포함) */
+  memberCheckins: (groupId, userId) =>
+    run((db) => {
+      const ids = new Set(db.missions.filter((x) => x.groupId === groupId && x.userId === userId).map((x) => x.id));
+      return db.checkins.filter((c) => ids.has(c.missionId));
+    }, false),
 
   /** 사진 1장 인증: 사진 필수, 하루 1회, 날짜는 오늘(KST)로 고정 */
   checkIn: (userId, missionId, photo, memo = '') =>
@@ -413,6 +496,26 @@ export const api = {
             const done = i === 0 ? f.today : Math.random() < f.rate;
             if (done) db.checkins.push({ ...base, photo });
           }
+        }
+        // 서연은 일주일 전에 미션을 하나 더 추가 (미션 여러 개 확인용)
+        if (f.nickname === '서연') {
+          const m2 = {
+            id: uid(), groupId: g.id, userId: u.id, topic: '독서 20분', photoMode: 'single', topicChangedAt: null, history: [],
+            createdAt: new Date(Date.now() - 7 * 86400e3).toISOString(),
+          };
+          db.missions.push(m2);
+          const book = placeholderPhoto('#6c5ce7', '📖');
+          for (let i = 7; i >= 0; i--) {
+            if (i === 0 || Math.random() < 0.75) {
+              db.checkins.push({ id: uid(), missionId: m2.id, userId: u.id, checkDate: addDays(today, -i), photo: book, memo: '', createdAt: new Date().toISOString() });
+            }
+          }
+        }
+        // 민지는 3일 전에 휴일을 썼다 (그날 인증 기록은 없음)
+        if (f.nickname === '민지') {
+          const hd = addDays(today, -3);
+          db.checkins = db.checkins.filter((c) => !(c.missionId === m.id && c.checkDate === hd));
+          db.holidays.push({ groupId: g.id, userId: u.id, date: hd, createdAt: new Date().toISOString() });
         }
       }
       return g;
