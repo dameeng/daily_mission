@@ -1267,20 +1267,36 @@ function MissionEditor({ user, mission, index, reload }) {
   const [saved, setSaved] = useState('');
   const { busy, error, go } = useAsync();
   const status = topicChangeStatus(mission);
-  const locked = !status.canChange;
-  const changed = topic.trim() !== mission.topic || mode !== (mission.photoMode || 'single');
+  const locked = !status.canChange; // 주제만 잠긴다. 인증 방식은 언제든지
+  const topicChanged = topic.trim() !== mission.topic;
 
   useEffect(() => {
     setTopic(mission.topic);
     setMode(mission.photoMode || 'single');
   }, [mission]);
 
-  const save = () =>
+  // 주제 바꾸기: 미션마다 한 달에 한 번
+  const saveTopic = () =>
     go(async () => {
-      if (!confirm('이 미션을 바꾸면 이번 달에는 이 미션을 다시 바꿀 수 없어요. 바꿀까요?')) return;
-      await api.updateMission(user.id, mission.id, topic, mode);
-      setSaved('미션을 바꿨어요');
+      if (!confirm('주제를 바꾸면 이번 달에는 이 미션의 주제를 다시 바꿀 수 없어요. 바꿀까요?')) return;
+      await api.updateMission(user.id, mission.id, topic, mission.photoMode || 'single');
+      setSaved('주제를 바꿨어요');
       reload();
+    });
+
+  // 인증 방식 바꾸기: 누르면 바로 저장 (횟수 제한 없음)
+  const changeMode = (next) =>
+    go(async () => {
+      if (next === (mission.photoMode || 'single')) return;
+      setMode(next);
+      try {
+        await api.updateMission(user.id, mission.id, mission.topic, next);
+        setSaved(`인증 방식을 ${PHOTO_MODE_LABEL[next]}(으)로 바꿨어요`);
+        reload();
+      } catch (e) {
+        setMode(mission.photoMode || 'single');
+        throw e;
+      }
     });
 
   const remove = () =>
@@ -1296,12 +1312,14 @@ function MissionEditor({ user, mission, index, reload }) {
         <h3>미션 {index + 1}</h3>
         <button className="link small danger-link" disabled={busy} onClick={remove}>지우기</button>
       </div>
+      <label className="field-label">주제 <span className="muted">(한 달에 한 번 변경)</span></label>
       <input value={topic} onChange={(e) => { setTopic(e.target.value); setSaved(''); }} maxLength={50} disabled={locked} />
-      <ModePick mode={mode} setMode={(v) => { setMode(v); setSaved(''); }} disabled={locked} />
-      {changed && !locked && (
-        <button className="btn primary" disabled={busy || !topic.trim()} onClick={save}>이 미션 바꾸기</button>
+      {topicChanged && !locked && (
+        <button className="btn primary" disabled={busy || !topic.trim()} onClick={saveTopic}>주제 바꾸기</button>
       )}
-      {locked && <div className="notice">🔒 이번 달에 이 미션을 이미 바꿨어요. <b>{status.nextAvailable}</b>부터 다시 바꿀 수 있어요.</div>}
+      {locked && <div className="notice">🔒 이번 달에 이 미션의 주제를 이미 바꿨어요. <b>{status.nextAvailable}</b>부터 다시 바꿀 수 있어요.</div>}
+      <label className="field-label">인증 방식 <span className="muted">(언제든지 변경, 누르면 바로 저장)</span></label>
+      <ModePick mode={mode} setMode={changeMode} disabled={busy} />
       {saved && <div className="success">{saved}</div>}
       {error && <div className="error">{error}</div>}
       {mission.history?.length > 0 && (
@@ -1371,7 +1389,7 @@ function MissionTab({ user, group, member, reload }) {
         <div>🎯 미션은 <b>최대 {MAX_MISSIONS}개</b>, <b>전부 해야</b> 하루 완료</div>
         <div>⏰ 매일 <b>자정(한국 시간)</b>까지 인증, 사진 필수</div>
         <div>🏃 시작·끝 2장은 <b>최소 10분</b> 간격, 자정까지 끝 사진이 없으면 <b>시작만 함</b></div>
-        <div>✏️ 주제·인증 방식 변경은 <b>미션마다 한 달에 한 번</b></div>
+        <div>✏️ 주제 변경은 <b>미션마다 한 달에 한 번</b>, 인증 방식은 <b>언제든지</b></div>
         <div>🗑 미션을 지워도 <b>지난 기록은 남아요</b></div>
         <div>🏖 휴일은 <b>한 주(월~일)에 한 번</b>, 당일에만 쓰고 취소 가능 (인증한 날은 못 씀)</div>
       </section>

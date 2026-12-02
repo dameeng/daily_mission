@@ -27,6 +27,7 @@
 --   9. 사진 저장소
 --  10. 벌칙 룰렛
 --  11. 미션 여러 개 + 주간 휴일
+--  12. 인증 방식은 언제든지 변경
 -- =====================================================================
 
 
@@ -764,3 +765,48 @@ drop policy if exists "그룹 휴일 조회" on public.holidays;
 create policy "그룹 휴일 조회" on public.holidays for select to authenticated
   using (public.is_group_member(group_id));
 -- 휴일은 use_holiday / cancel_holiday 함수로만 바꾼다 (insert/update/delete 정책 없음)
+
+
+-- =====================================================================
+-- 12. 인증 방식은 언제든지 변경 (한 달에 한 번 제한은 주제만)
+-- =====================================================================
+
+create or replace function public.limit_topic_change()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  new.group_id   := old.group_id;
+  new.user_id    := old.user_id;
+  new.created_at := old.created_at;
+  if current_setting('app.deleting_mission', true) is distinct from 'on' then
+    new.deleted_at := old.deleted_at;
+  end if;
+
+  if (new.topic is distinct from old.topic or new.photo_mode is distinct from old.photo_mode)
+     and old.deleted_at is not null then
+    raise exception '지운 미션은 바꿀 수 없어요';
+  end if;
+
+  -- 인증 방식: 언제든지. 진행 중인 인증이 있을 때만 막는다
+  if new.photo_mode is distinct from old.photo_mode then
+    if exists (select 1 from checkins
+                where mission_id = old.id
+                  and check_date = (now() at time zone 'Asia/Seoul')::date
+                  and photo_path is null) then
+      raise exception '진행 중인 인증이 있어요. 끝 사진을 올린 뒤에 인증 방식을 바꿔 주세요';
+    end if;
+  end if;
+
+  -- 주제: 미션마다 한 달에 한 번
+  if new.topic is distinct from old.topic then
+    if old.topic_changed_at is not null
+       and date_trunc('month', old.topic_changed_at at time zone 'Asia/Seoul')
+         = date_trunc('month', now() at time zone 'Asia/Seoul') then
+      raise exception '이 미션의 주제는 이번 달에 이미 바꿨어요. 다음 달부터 다시 바꿀 수 있어요';
+    end if;
+    insert into mission_topic_history (mission_id, topic, photo_mode) values (old.id, old.topic, old.photo_mode);
+    new.topic_changed_at := now();
+  else
+    new.topic_changed_at := old.topic_changed_at;
+  end if;
+  return new;
+end $$;

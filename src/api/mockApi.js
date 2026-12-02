@@ -230,22 +230,35 @@ export const api = {
       return m;
     }),
 
-  /** 미션 주제·인증 방식 변경 (미션마다 달력 기준 한 달에 한 번) */
+  /**
+   * 미션 고치기
+   *  - 인증 방식: 언제든지 (오늘 진행 중인 시작·끝 인증이 있으면 끝낸 뒤에)
+   *  - 주제: 미션마다 달력 기준 한 달에 한 번
+   */
   updateMission: (userId, missionId, topic, photoMode) =>
     run((db) => {
       const t = checkTopic(topic, photoMode);
       const m = db.missions.find((x) => x.id === missionId);
       if (!m || m.userId !== userId) throw new ApiError('내 미션만 바꿀 수 있어요');
       if (m.deletedAt) throw new ApiError('지운 미션은 바꿀 수 없어요');
-      if (m.topic === t && (m.photoMode || 'single') === photoMode) return m;
-      const status = topicChangeStatus(m);
-      if (!status.canChange) {
-        throw new ApiError(`이 미션은 이번 달에 이미 바꿨어요. ${status.nextAvailable}부터 다시 바꿀 수 있어요.`);
+      const modeChanged = (m.photoMode || 'single') !== photoMode;
+      const topicChanged = m.topic !== t;
+      if (modeChanged) {
+        const today = todayKST();
+        if (db.checkins.some((c) => c.missionId === m.id && c.checkDate === today && !c.photo)) {
+          throw new ApiError('진행 중인 인증이 있어요. 끝 사진을 올린 뒤에 인증 방식을 바꿔 주세요');
+        }
       }
-      m.history = [...(m.history || []), { topic: m.topic, photoMode: m.photoMode || 'single', until: new Date().toISOString() }];
-      m.topic = t;
+      if (topicChanged) {
+        const status = topicChangeStatus(m);
+        if (!status.canChange) {
+          throw new ApiError(`이 미션의 주제는 이번 달에 이미 바꿨어요. ${status.nextAvailable}부터 다시 바꿀 수 있어요.`);
+        }
+        m.history = [...(m.history || []), { topic: m.topic, photoMode: m.photoMode || 'single', until: new Date().toISOString() }];
+        m.topicChangedAt = new Date().toISOString();
+        m.topic = t;
+      }
       m.photoMode = photoMode;
-      m.topicChangedAt = new Date().toISOString();
       return m;
     }),
 
