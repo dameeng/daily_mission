@@ -181,7 +181,11 @@ function PhotoViewer({ checkin, title, sub, onClose }) {
           <img className="viewer-img" src={c.photo} alt="인증 사진" />
         </>
       )}
-      {c.startPhoto && !c.photo && <div className="viewer-label muted">끝 사진 없음 (시작만 함)</div>}
+      {c.startPhoto && !c.photo && (
+        <div className="viewer-label muted">
+          {c.checkDate === todayKST() ? `끝 사진 아직 · ${runningText(c)}` : '끝 사진 없음 (시작만 함)'}
+        </div>
+      )}
       <div className="viewer-title">{title}</div>
       {durationText(c) && <div className="muted">⏱ {durationText(c)}</div>}
       {sub && <div className="muted">{sub}</div>}
@@ -446,11 +450,24 @@ function GroupPicker({ user, onPick, onLogout }) {
 const checkinState = (c) => (!c ? 'none' : c.photo ? 'done' : c.startPhoto ? 'progress' : 'none');
 const MIN_MINUTES = 10;
 const minutesSince = (iso, until = Date.now()) => Math.floor((new Date(until) - new Date(iso)) / 60e3);
+const minText = (m) => (m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`);
+const clockKST = (iso) => iso && new Date(iso).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false });
+
+/** 완료한 시작·끝 인증의 걸린 시간 + 시각. 예) 1시간 12분 (18:05 → 19:17) */
 const durationText = (c) => {
   if (!c?.startedAt || !c?.completedAt) return '';
-  const m = minutesSince(c.startedAt, c.completedAt);
-  return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`;
+  return `${minText(minutesSince(c.startedAt, c.completedAt))} (${clockKST(c.startedAt)} → ${clockKST(c.completedAt)})`;
 };
+
+/** 진행 중인 인증의 경과 시간. 스톱워치 모양 01:23:45 */
+const stopwatch = (iso) => {
+  const s = Math.max(0, Math.floor((Date.now() - new Date(iso)) / 1000));
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
+};
+
+/** 진행 중인 인증 한 줄 요약. 예) 🏃 32분째 (18:05 시작) */
+const runningText = (c) => `🏃 ${minText(minutesSince(c.startedAt))}째 (${clockKST(c.startedAt)} 시작)`;
 
 /** 시작·끝 사진을 나란히 보여준다 (사진 1장 미션이면 한 장만) */
 function PhotoPair({ c, size = '' }) {
@@ -560,14 +577,14 @@ function MissionCheckRow({ mission, checkin, social, onCheck, onView }) {
   const elapsed = cs === 'progress' ? minutesSince(checkin.startedAt) : 0;
   const waitMin = Math.max(0, MIN_MINUTES - elapsed);
   return (
-    <div className={`mission-row ${cs}`}>
+    <div className={`mission-row is-${cs}`}>
       <div className="mission-row-head">
         <div>
           <b>{mission.topic}</b>
           <div className="muted small">{PHOTO_MODE_LABEL[mission.photoMode || 'single']}</div>
         </div>
         {cs === 'done' && <span className="badge ok">완료</span>}
-        {cs === 'progress' && <span className="badge run">🏃 {elapsed}분 지남</span>}
+        {cs === 'progress' && <span className="badge run">🏃 진행 중</span>}
       </div>
       {cs === 'done' && (
         <div className="clickable" onClick={onView}>
@@ -579,7 +596,15 @@ function MissionCheckRow({ mission, checkin, social, onCheck, onView }) {
       )}
       {cs === 'progress' && (
         <>
-          <PhotoPair c={checkin} />
+          <div className="stopwatch-row">
+            <PhotoPair c={checkin} />
+            {/* 오늘 탭이 1초마다 다시 그려져서 스톱워치가 움직인다 */}
+            <div className="stopwatch">
+              <span className="stopwatch-label">⏱ 경과 시간</span>
+              <b>{stopwatch(checkin.startedAt)}</b>
+              <span className="muted small">{clockKST(checkin.startedAt)} 시작</span>
+            </div>
+          </div>
           <div className="muted small">{waitMin > 0 ? `${waitMin}분 뒤부터 끝 사진을 올릴 수 있어요` : '끝났으면 끝 사진을 올려 주세요'}</div>
           <button className="btn primary" disabled={waitMin > 0} onClick={() => onCheck('end')}>🏁 끝 사진 찍기</button>
         </>
@@ -772,7 +797,8 @@ function TodayTab({ user, group, board, reload, goMission }) {
         {others.map((b) => {
           const st = b.today.status;
           const doneToday = Object.values(b.todayCheckins).filter((c) => checkinState(c) === 'done');
-          const running = Object.values(b.todayCheckins).some((c) => checkinState(c) === 'progress');
+          const runningC = Object.values(b.todayCheckins).find((c) => checkinState(c) === 'progress');
+          const running = !!runningC;
           return (
             <div key={b.user.id} className="member" onClick={() => setFriend(b)}>
               <Avatar name={b.user.nickname} />
@@ -781,6 +807,9 @@ function TodayTab({ user, group, board, reload, goMission }) {
                   {b.user.nickname}{b.user.id === group.ownerId && <OwnerBadge />} {b.streak > 0 && <span className="streak">🔥{b.streak}</span>}
                 </div>
                 <div className="muted small">{b.active.length ? b.active.map((m) => m.topic).join(' · ') : '미션을 아직 안 정했어요'}</div>
+                {runningC && (
+                  <div className="running-line">{missionTitle(b, runningC.missionId)} · {runningText(runningC)}</div>
+                )}
                 <WeekDots member={b} />
               </div>
               <div className="member-side">
@@ -933,7 +962,7 @@ function MemberCalendar({ group, member, showList = false }) {
                       <div className="member-info">
                         <div className="small"><b>{missionTitle(member, c.missionId)}</b></div>
                         {checkinState(c) === 'progress' && (
-                          <span className={`badge ${d === today ? 'run' : 'partial'}`}>{d === today ? '🏃 진행 중' : '△ 시작만 함'}</span>
+                          <span className={`badge ${d === today ? 'run' : 'partial'}`}>{d === today ? runningText(c) : `△ 시작만 함 (${clockKST(c.startedAt)} 시작)`}</span>
                         )}
                         {durationText(c) && <div className="small">⏱ {durationText(c)}</div>}
                         {c.memo && <div className="memo">“{c.memo}”</div>}
@@ -1101,7 +1130,7 @@ function GroupTab({ group, board, onPickPerson }) {
                           )}
                           <div className="member-info">
                             <div className="small"><b>{ms.topic}</b></div>
-                            {checkinState(c) === 'progress' && <span className={`badge ${selected === today ? 'run' : 'partial'}`}>{selected === today ? '🏃 진행 중' : '△ 시작만 함'}</span>}
+                            {checkinState(c) === 'progress' && <span className={`badge ${selected === today ? 'run' : 'partial'}`}>{selected === today ? runningText(c) : `△ 시작만 함 (${clockKST(c.startedAt)} 시작)`}</span>}
                             {durationText(c) && <div className="small">⏱ {durationText(c)}</div>}
                             {c?.memo && <div className="memo">“{c.memo}”</div>}
                             {c && <SocialBadge count={social[c.id]} />}
