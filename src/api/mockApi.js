@@ -361,6 +361,15 @@ export const api = {
       return refreshMulti(db, c);
     }),
 
+  /** 내 인증 메모 고치기 (언제든지, 사진·날짜는 그대로) */
+  updateCheckinMemo: (userId, checkinId, memo = '') =>
+    run((db) => {
+      checkMemo(memo);
+      const c = db.checkins.find((x) => x.id === checkinId);
+      if (!c || c.userId !== userId) throw new ApiError('내 인증의 메모만 고칠 수 있어요');
+      c.memo = memo.trim();
+    }),
+
   // ----- 무효 처리 · 의심 표시 -----
   /** 방장이 멤버의 그날 전체를 무효 처리 (최근 7일, 사유는 선택) */
   rejectDay: (userId, groupId, targetId, day, reason = '') =>
@@ -515,17 +524,19 @@ export const api = {
     }),
 
   /** 시작·끝 2장 인증의 시작 사진 */
-  startCheckIn: (userId, missionId, photo) =>
+  startCheckIn: (userId, missionId, photo, memo = '') =>
     run((db) => {
       const m = myMissionOrThrow(db, userId, missionId);
       if (m.photoMode !== 'start_end') throw new ApiError('시작·끝 2장 미션이 아니에요');
       checkPhoto(photo);
+      checkMemo(memo);
       const checkDate = todayKST();
       if (db.checkins.some((c) => c.missionId === missionId && c.checkDate === checkDate)) {
         throw new ApiError('오늘은 이미 시작했어요');
       }
       const now = new Date().toISOString();
-      const c = { id: uid(), missionId, userId, checkDate, photo: null, startPhoto: photo, startedAt: now, memo: '', createdAt: now };
+      // 시작할 때 "무슨 운동을 하는지" 메모를 남길 수 있다. 끝 사진을 올릴 때 이어서 고칠 수 있다
+      const c = { id: uid(), missionId, userId, checkDate, photo: null, startPhoto: photo, startedAt: now, memo: memo.trim(), createdAt: now };
       db.checkins.push(c);
       return c;
     }),

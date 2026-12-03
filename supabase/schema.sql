@@ -31,6 +31,7 @@
 --  13. 댓글 + 응원 이모지
 --  14. 여러 장 인증 (식단 등)
 --  15. 무효 처리 + 의심 표시
+--  16. 메모 수정
 -- =====================================================================
 
 
@@ -1320,3 +1321,26 @@ drop policy if exists "그룹 의심 표시 조회" on public.day_flags;
 create policy "그룹 의심 표시 조회" on public.day_flags for select to authenticated
   using (public.is_group_member(group_id));
 -- 무효·의심은 함수(reject_day, cancel_reject, toggle_flag)로만 바꾼다
+
+
+-- =====================================================================
+-- 16. 내 인증 메모는 언제든지 고칠 수 있게
+-- =====================================================================
+
+create or replace function public.update_checkin_memo(p_checkin uuid, p_memo text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from checkins where id = p_checkin and user_id = auth.uid()) then
+    raise exception '내 인증의 메모만 고칠 수 있어요';
+  end if;
+  if p_memo is not null and char_length(p_memo) > 100 then
+    raise exception '메모는 100자 이하로 해 주세요';
+  end if;
+  -- 끝 사진 규칙 트리거(finish_checkin)를 건너뛰고 메모만 바꾼다
+  perform set_config('app.refreshing_checkin', 'on', true);
+  update checkins set memo = nullif(trim(coalesce(p_memo, '')), '') where id = p_checkin;
+  perform set_config('app.refreshing_checkin', 'off', true);
+end $$;
+
+revoke execute on function public.update_checkin_memo(uuid, text) from public, anon;
+grant execute on function public.update_checkin_memo(uuid, text) to authenticated;

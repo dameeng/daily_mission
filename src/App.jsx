@@ -91,6 +91,48 @@ function SocialBadge({ count }) {
   );
 }
 
+/**
+ * 내 인증 메모: 언제든지 쓰고 고칠 수 있다 (운동하면서 계속 덧붙이기 등)
+ * 저장한 뒤에는 이 칸이 새 메모를 바로 보여주고, onSaved 로 화면 전체를 새로 불러온다
+ */
+function MemoEditor({ checkin, onSaved }) {
+  const me = useContext(MeContext);
+  const [memo, setMemo] = useState(checkin.memo || '');
+  const [draft, setDraft] = useState('');
+  const [editing, setEditing] = useState(false);
+  const { busy, error, go } = useAsync();
+  useEffect(() => setMemo(checkin.memo || ''), [checkin.memo]);
+  if (!me || checkin.userId !== me.id) return memo ? <div className="start-memo">📝 {memo}</div> : null;
+
+  const save = () =>
+    go(async () => {
+      await api.updateCheckinMemo(me.id, checkin.id, draft);
+      setMemo(draft.trim());
+      setEditing(false);
+      onSaved?.();
+    });
+
+  if (editing) {
+    return (
+      <div className="memo-edit" onClick={(e) => e.stopPropagation()}>
+        <textarea value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={100} rows={2} placeholder="메모 (100자까지) 예) 하체 · 스쿼트 5세트 → 런지 3세트 추가" autoFocus />
+        <div className="memo-edit-actions">
+          <span className="muted small">{draft.length}/100</span>
+          <button className="btn small" disabled={busy} onClick={() => setEditing(false)}>취소</button>
+          <button className="btn small primary" disabled={busy} onClick={save}>저장</button>
+        </div>
+        {error && <div className="error">{error}</div>}
+      </div>
+    );
+  }
+  return (
+    <div className="memo-view" onClick={(e) => e.stopPropagation()}>
+      <span className={memo ? '' : 'muted'}>📝 {memo || '메모 없음'}</span>
+      <button className="link small" onClick={() => { setDraft(memo); setEditing(true); }}>{memo ? '✏️ 고치기' : '✏️ 메모 쓰기'}</button>
+    </div>
+  );
+}
+
 /** 사진 보기 창 아래: 응원 이모지 + 댓글 목록 + 댓글 달기 */
 function SocialPanel({ checkin }) {
   const me = useContext(MeContext);
@@ -195,7 +237,8 @@ function PhotoViewer({ checkin, title, sub, onClose }) {
       )}
       <div className="viewer-title">{title}</div>
       {durationText(c) && <div className="muted">⏱ {durationText(c)}</div>}
-      {sub && <div className="muted">{sub}</div>}
+      {/* 사진 1장·시작·끝 인증은 메모를 보여주고, 내 것이면 고칠 수 있다 (여러 장은 사진마다 메모) */}
+      {c.id && !c.multi ? <MemoEditor checkin={c} /> : sub && <div className="muted">{sub}</div>}
       {c.id && <SocialPanel checkin={c} />}
     </Modal>
   );
@@ -517,13 +560,20 @@ function PhotoPair({ c, size = '' }) {
 function CheckInModal({ user, mission, step = 'single', checkin, onDone, onClose }) {
   // step: single(사진 1장) / start(시작 사진) / end(끝 사진) / multi(여러 장 중 한 장 추가)
   const [photo, setPhoto] = useState(null);
-  const [memo, setMemo] = useState('');
+  // 끝 사진일 때는 시작할 때 적은 메모를 미리 채워 두고 이어서 고칠 수 있게 한다
+  const [memo, setMemo] = useState(step === 'end' ? checkin?.memo || '' : '');
   const { busy, error, setError, go } = useAsync();
   const count = checkin?.photos?.length || 0;
   const title = { single: '오늘의 인증', start: '🏃 시작 사진', end: '🏁 끝 사진', multi: `🍽 사진 추가 (${count + 1}/${MAX_MULTI_PHOTOS})` }[step];
+  const placeholder = {
+    single: '한 줄 메모 (선택)',
+    start: '오늘 할 운동 (선택) 예) 하체 · 스쿼트 5세트',
+    end: '한 줄 메모 (선택) 예) 하체 끝! 스쿼트 80kg',
+    multi: '메모 (선택) 예) 점심 · 닭가슴살 샐러드',
+  }[step];
   const submit = () =>
     go(async () => {
-      if (step === 'start') await api.startCheckIn(user.id, mission.id, photo);
+      if (step === 'start') await api.startCheckIn(user.id, mission.id, photo, memo);
       else if (step === 'end') await api.finishCheckIn(user.id, checkin.id, photo, memo);
       else if (step === 'multi') await api.addMultiPhoto(user.id, mission.id, photo, memo);
       else await api.checkIn(user.id, mission.id, photo, memo);
@@ -550,14 +600,8 @@ function CheckInModal({ user, mission, step = 'single', checkin, onDone, onClose
         {photo ? <img src={photo} alt="미리보기" /> : <span>📷<br />사진을 찍거나 골라 주세요<br /><small>(필수)</small></span>}
         <input type="file" accept="image/*" capture="environment" onChange={pick} hidden />
       </label>
-      {step !== 'start' && (
-        <input
-          placeholder={step === 'multi' ? '메모 (선택) 예) 점심 · 닭가슴살 샐러드' : '한 줄 메모 (선택)'}
-          value={memo}
-          onChange={(e) => setMemo(e.target.value)}
-          maxLength={100}
-        />
-      )}
+      <input placeholder={placeholder} value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={100} />
+      {step === 'end' && checkin?.memo && <p className="muted small">시작할 때 적은 메모예요. 그대로 두거나 고쳐서 완료해도 돼요.</p>}
       {error && <div className="error">{error}</div>}
       <button className="btn primary full" disabled={!photo || busy} onClick={submit}>
         {!photo ? '사진을 먼저 올려 주세요' : step === 'start' ? '시작하기' : step === 'multi' ? '사진 올리기' : '인증 완료하기'}
@@ -739,7 +783,7 @@ function MultiPhotoEditModal({ user, checkin, photo, onDone, onClose }) {
   );
 }
 
-function MissionCheckRow({ mission, checkin, social, onCheck, onView, onEditPhoto }) {
+function MissionCheckRow({ mission, checkin, social, onCheck, onView, onEditPhoto, onMemoSaved }) {
   if (mission.photoMode === 'multi' || checkin?.multi) {
     return <MultiCheckRow mission={mission} checkin={checkin} social={social} onCheck={onCheck} onView={onView} onEditPhoto={onEditPhoto} />;
   }
@@ -762,6 +806,7 @@ function MissionCheckRow({ mission, checkin, social, onCheck, onView, onEditPhot
           {durationText(checkin) && <div className="small">⏱ {durationText(checkin)}</div>}
           <SocialBadge count={social} />
           <div className="muted small">사진을 누르면 댓글과 응원을 볼 수 있어요</div>
+          <MemoEditor checkin={checkin} onSaved={onMemoSaved} />
         </div>
       )}
       {cs === 'progress' && (
@@ -775,6 +820,7 @@ function MissionCheckRow({ mission, checkin, social, onCheck, onView, onEditPhot
               <span className="muted small">{clockKST(checkin.startedAt)} 시작</span>
             </div>
           </div>
+          <MemoEditor checkin={checkin} onSaved={onMemoSaved} />
           <div className="muted small">{waitMin > 0 ? `${waitMin}분 뒤부터 끝 사진을 올릴 수 있어요` : '끝났으면 끝 사진을 올려 주세요'}</div>
           <button className="btn primary" disabled={waitMin > 0} onClick={() => onCheck('end')}>🏁 끝 사진 찍기</button>
         </>
@@ -961,6 +1007,7 @@ function TodayTab({ user, group, board, reload, goMission }) {
                     checkin={me.todayCheckins[m.id]}
                     social={social[me.todayCheckins[m.id]?.id]}
                     onEditPhoto={(p) => setEditingPhoto({ checkin: me.todayCheckins[m.id], photo: p })}
+                    onMemoSaved={reload}
                     onCheck={(step) => setChecking({ mission: m, step })}
                     onView={() => setViewing({ checkin: me.todayCheckins[m.id], title: `${me.user.nickname} · ${m.topic}` })}
                   />
@@ -1005,7 +1052,10 @@ function TodayTab({ user, group, board, reload, goMission }) {
                 </div>
                 <div className="muted small">{b.active.length ? b.active.map((m) => m.topic).join(' · ') : '미션을 아직 안 정했어요'}</div>
                 {runningC && (
-                  <div className="running-line">{missionTitle(b, runningC.missionId)} · {runningText(runningC)}</div>
+                  <div className="running-line">
+                    {missionTitle(b, runningC.missionId)} · {runningText(runningC)}
+                    {runningC.memo && <span className="running-memo"> · 📝 {runningC.memo}</span>}
+                  </div>
                 )}
                 <WeekDots member={b} />
               </div>
@@ -1976,7 +2026,8 @@ function UsageGuide({ onBack }) {
             <li><b>📷 사진 1장</b>: 물 마시기, 영양제처럼 한 번이면 되는 미션. 한 줄 메모도 남길 수 있어요</li>
             <li><b>🏃 시작·끝 2장</b>: 운동, 공부처럼 시간이 걸리는 미션
               <ul>
-                <li>진행 중에는 <b>⏱ 경과 시간 스톱워치</b>가 움직이고, 친구 목록에도 "🏃 25분째"가 보여요</li>
+                <li>시작 사진을 올릴 때 <b>📝 무슨 운동을 하는지 메모</b>를 남길 수 있어요 (예: 하체 · 스쿼트 5세트)</li>
+                <li>진행 중에는 <b>⏱ 경과 시간 스톱워치</b>가 움직이고, 친구 목록에도 "🏃 25분째 · 📝 메모"가 보여요</li>
                 <li>완료하면 <b>걸린 시간과 시작·끝 시각</b>이 남아요 (예: 1시간 12분 · 18:05 → 19:17)</li>
                 <li>자정까지 끝 사진이 없으면 <b>△ 시작만 함</b>으로 남고 완료로 치지 않아요</li>
               </ul>
@@ -1988,7 +2039,8 @@ function UsageGuide({ onBack }) {
               </ul>
             </li>
             <li>인증 방식과 완료 기준은 <b>언제든지</b> 바꿀 수 있어요 (단, 오늘 완료 전인 인증이 있으면 완료한 뒤에)</li>
-            <li>사진 1장·시작·끝 2장 인증은 올린 뒤 지우거나 고칠 수 없어요</li>
+            <li><b>📝 메모는 언제든지</b> 쓰고 고칠 수 있어요. 오늘 탭 미션 칸이나 사진 보기 창의 <b>✏️ 고치기</b>를 눌러요 (운동하면서 계속 덧붙여도 돼요)</li>
+            <li>사진 1장·시작·끝 2장 인증의 <b>사진</b>은 올린 뒤 지우거나 바꿀 수 없어요</li>
             <li>사진 칸을 누르면 휴대폰 카메라가 바로 켜져요. 사진 속 위치(GPS) 정보는 자동으로 지워져요</li>
           </ul>
         </GuideSection>

@@ -270,6 +270,12 @@ export const api = {
     });
   },
 
+  /** 내 인증 메모 고치기 (언제든지) */
+  updateCheckinMemo: async (_userId, checkinId, memo = '') => {
+    if (memo.length > 100) throw new ApiError('메모는 100자 이하로 해 주세요');
+    check(await supabase.rpc('update_checkin_memo', { p_checkin: checkinId, p_memo: memo.trim() || null }));
+  },
+
   // ----- 무효 처리 · 의심 표시 (규칙은 서버 함수가 검사) -----
   rejectDay: async (_userId, groupId, targetId, day, reason = '') => {
     if (reason.length > 100) throw new ApiError('사유는 100자 이하로 해 주세요');
@@ -456,11 +462,13 @@ export const api = {
   },
 
   /** 시작·끝 2장 인증의 시작 사진 */
-  startCheckIn: async (_userId, missionId, photo) => {
+  startCheckIn: async (_userId, missionId, photo, memo = '') => {
+    if (memo.length > 100) throw new ApiError('메모는 100자 이하로 해 주세요');
     const path = await uploadPhoto(photo, 'start');
+    // 시작할 때 "무슨 운동을 하는지" 메모를 같이 남긴다 (끝 사진 때 이어서 고칠 수 있음)
     const res = await supabase
       .from('checkins')
-      .insert({ mission_id: missionId, start_photo_path: path })
+      .insert({ mission_id: missionId, start_photo_path: path, memo: memo.trim() || null })
       .select(CHECKIN_COLS)
       .single();
     if (res.error) {
