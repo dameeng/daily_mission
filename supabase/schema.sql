@@ -1344,3 +1344,24 @@ end $$;
 
 revoke execute on function public.update_checkin_memo(uuid, text) from public, anon;
 grant execute on function public.update_checkin_memo(uuid, text) to authenticated;
+
+-- =====================================================================
+-- 17. 트리거 전용 함수는 밖에서 부를 수 없게
+-- =====================================================================
+-- 트리거로만 쓰는 security definer 함수를 /rest/v1/rpc 로 부르지 못하게 막는다 (앱 동작은 그대로)
+revoke execute on function
+  public.handle_new_user(),
+  public.limit_topic_change(),
+  public.limit_mission_count(),
+  public.check_checkin_photo(),
+  public.after_checkin_photo()
+from public, anon, authenticated;
+
+-- Supabase가 만든 rls_auto_enable 함수가 있으면 같이 정리
+do $$
+begin
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+             where n.nspname = 'public' and p.proname = 'rls_auto_enable') then
+    execute 'revoke execute on function public.rls_auto_enable() from public, anon, authenticated';
+  end if;
+end $$;
