@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
+    "leaflet": "^1.9.4",
+    "leaflet.markercluster": "^2.0.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

@@ -433,6 +433,26 @@ export const api = {
     return rows.map((r) => ({ ...toComment(r), checkin: toCheckin(r.checkins, urls), topic: r.checkins.missions.topic }));
   },
 
+  // ----- 제주 여행 -----
+  /** 이 그룹 사람들이 고른 장소 [{ userId, placeId, level }] */
+  tripPicks: async (groupId) => {
+    const rows = check(await supabase.from('trip_picks').select('user_id, place_id, level').eq('group_id', groupId));
+    return rows.map((r) => ({ userId: r.user_id, placeId: r.place_id, level: r.level }));
+  },
+
+  /** 내 고르기 바꾸기 (level 이 null 이면 고르기 취소) */
+  setTripPick: async (userId, groupId, placeId, level) => {
+    if (level) {
+      check(
+        await supabase
+          .from('trip_picks')
+          .upsert({ group_id: groupId, user_id: userId, place_id: placeId, level, updated_at: new Date().toISOString() })
+      );
+    } else {
+      check(await supabase.from('trip_picks').delete().eq('group_id', groupId).eq('user_id', userId).eq('place_id', placeId));
+    }
+  },
+
   // ----- 알림 -----
   /** 이 그룹에서 나에게 온 알림 (최근 50개) */
   notifications: async (_userId, groupId) => {

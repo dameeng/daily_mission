@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api, topicChangeStatus } from './api';
 
 const IS_MOCK = api.mode === 'mock';
@@ -11,6 +11,8 @@ import { enrichMember, missionStart, missionEnd } from './lib/day';
 import { getTheme, setTheme } from './lib/theme';
 import { compressImage } from './lib/image';
 import { DEFAULT_PREFS, currentSubscription, disablePush, enablePush, pushSupport } from './lib/push';
+// 제주 여행 화면은 지도 라이브러리와 장소 파일이 커서, 들어갈 때만 불러온다
+const JejuTrip = lazy(() => import('./trip/JejuTrip'));
 
 // ---------------------------------------------------------------------
 // 공통
@@ -2114,6 +2116,20 @@ function UsageGuide({ onBack }) {
           </ul>
         </GuideSection>
 
+        <GuideSection title="🍊 제주 여행">
+          <ul>
+            <li>설정 → <b>🍊 제주 여행</b>을 누르면 여행 화면으로 넘어가요. 왼쪽 위 <b>‹ 데일리미션</b>으로 돌아와요</li>
+            <li><b>🗺 지도</b>: 가고 싶은 곳 리스트(1028곳)가 핀으로 떠요. 가까운 핀은 숫자 묶음으로 보이고, 확대하면 풀려요</li>
+            <li>위쪽에서 <b>지역 · 종류 · 출처</b>로 거르고, 이름이나 메모로 찾을 수 있어요</li>
+            <li><b>겨울에 갈 수 있는 곳만</b>이 처음부터 켜져 있어요. 벚꽃·여름 한정처럼 12월 말~1월 초에 못 보는 곳은 숨겨요 (이름·메모로 짐작한 거라 틀릴 수 있어요)</li>
+            <li>핀을 누르면 카드가 열려요. <b>⭐ 꼭 / 👍 좋음 / 💤 시간 나면</b> 중 하나를 고르고, 같은 버튼을 다시 누르면 취소돼요</li>
+            <li>고른 것은 <b>같은 그룹 사람 모두</b>에게 보여요. 카드 아래 <b>고른 사람</b>에서 누가 골랐는지 볼 수 있어요</li>
+            <li>점선 핀은 위치가 확실하지 않은 곳이에요. 위치를 못 찾은 곳은 <b>위치 없는 곳 보기</b>에 따로 모여 있어요. <b>카카오맵에서 보기</b>로 확인해 주세요</li>
+            <li><b>⭐ 고른 곳</b>: 내가 고른 곳 / 우리 모두가 고른 곳을 지역별로 봐요. 누르면 지도에서 그곳으로 가요</li>
+            <li><b>📅 일정</b>: 고른 곳으로 날짜별 동선을 짜 주는 기능은 다음 단계에서 만들어요</li>
+          </ul>
+        </GuideSection>
+
         <GuideSection title="🎰 벌칙 룰렛">
           <ul>
             <li><b>벌칙 목록</b>은 멤버 누구나 추가하고 지울 수 있어요</li>
@@ -2281,7 +2297,7 @@ function PersonalSettings({ user, onBack, onLogout, onDeleted }) {
 // ---------------------------------------------------------------------
 // 탭: 설정 (그룹, 멤버, 개인 설정으로 가기)
 // ---------------------------------------------------------------------
-function SettingsTab({ user, group, board, reload, onGroupChange, onLeaveGroup, onLeft, onSwitchUser, onLogout, onDeleted }) {
+function SettingsTab({ user, group, board, reload, onGroupChange, onLeaveGroup, onLeft, onSwitchUser, onLogout, onDeleted, onOpenTrip }) {
   const [view, setView] = useState('main');
   const [users, setUsers] = useState([]);
   const [copied, setCopied] = useState(false);
@@ -2333,7 +2349,11 @@ function SettingsTab({ user, group, board, reload, onGroupChange, onLeaveGroup, 
         <span className="muted">›</span>
       </button>
       <button className="row-btn card personal-link" onClick={() => setView('guide')}>
-        <span>📖 사용법 · 규칙 <span className="muted small">인증 · 휴일 · 룰렛 · 방장</span></span>
+        <span>📖 사용법 · 규칙 <span className="muted small">인증 · 휴일 · 알림 · 룰렛 · 방장</span></span>
+        <span className="muted">›</span>
+      </button>
+      <button className="row-btn card personal-link" onClick={onOpenTrip}>
+        <span>🍊 제주 여행 <span className="muted small">12/30 ~ 1/5 · 가고 싶은 곳 고르기</span></span>
         <span className="muted">›</span>
       </button>
 
@@ -2475,6 +2495,7 @@ function NotificationList({ notes: current, onClose }) {
 function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onLogout, onDeleted }) {
   const notif = useNotifications(user, group);
   const [showNotes, setShowNotes] = useState(false);
+  const [trip, setTrip] = useState(false); // 설정 → 🍊 제주 여행
   const openNotes = () => { setShowNotes(true); notif.clearToast(); notif.markRead(); };
   const [tab, setTab] = useState('today');
   const [board, setBoard] = useState(null);
@@ -2501,6 +2522,14 @@ function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onL
   }, [board, me, group.name, onLeaveGroup]);
 
   if (!board || !me) return <div className="center-screen muted">불러오는 중…</div>;
+
+  if (trip) {
+    return (
+      <Suspense fallback={<div className="center-screen muted">제주 여행 지도를 불러오는 중…</div>}>
+        <JejuTrip user={user} group={group} board={board} onExit={() => setTrip(false)} />
+      </Suspense>
+    );
+  }
 
   return (
     <MeContext.Provider value={user}>
@@ -2539,6 +2568,7 @@ function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onL
           onSwitchUser={onSwitchUser}
           onLogout={onLogout}
           onDeleted={onDeleted}
+          onOpenTrip={() => setTrip(true)}
         />
       )}
 

@@ -12,7 +12,7 @@ import { topicChangeStatus } from './rules';
 const KEY = 'daily-mission-db-v1';
 const empty = () => ({
   users: [], groups: [], members: [], missions: [], checkins: [], penalties: [], results: [], holidays: [],
-  comments: [], reactions: [], rejections: [], flags: [], notifications: [], session: null,
+  comments: [], reactions: [], rejections: [], flags: [], notifications: [], tripPicks: [], session: null,
 });
 const EMOJIS = ['❤️', '👏', '🔥', '💪'];
 
@@ -475,6 +475,17 @@ export const api = {
       db.comments.push(comment);
       const ch = db.checkins.find((x) => x.id === checkinId);
       if (ch) notify(db, 'comment', ch, comment);
+    }),
+
+  // ----- 제주 여행 -----
+  tripPicks: (groupId) =>
+    run((db) => db.tripPicks.filter((p) => p.groupId === groupId).map(({ userId, placeId, level }) => ({ userId, placeId, level })), false),
+
+  setTripPick: (userId, groupId, placeId, level) =>
+    run((db) => {
+      if (level && !['must', 'good', 'maybe'].includes(level)) throw new ApiError('고르기 단계가 올바르지 않아요');
+      db.tripPicks = db.tripPicks.filter((p) => !(p.groupId === groupId && p.userId === userId && p.placeId === placeId));
+      if (level) db.tripPicks.push({ groupId, userId, placeId, level });
     }),
 
   // ----- 알림 -----
