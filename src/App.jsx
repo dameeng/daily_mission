@@ -436,7 +436,7 @@ function Login({ onLogin }) {
 // ---------------------------------------------------------------------
 // 그룹 선택 / 만들기 / 참여
 // ---------------------------------------------------------------------
-function GroupPicker({ user, onPick, onLogout }) {
+function GroupPicker({ user, onPick, onTrip, onLogout }) {
   const [groups, setGroups] = useState([]);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
@@ -492,7 +492,37 @@ function GroupPicker({ user, onPick, onLogout }) {
           </button>
         </section>
       )}
+
+      {/* 🍊 제주 여행: 고른 곳은 그룹 사람끼리 공유하므로 그룹을 골라서 들어간다 */}
+      {groups.length > 0 && (
+        <section className="card">
+          <h3>🍊 제주 여행 <span className="muted small">12/30 ~ 1/5 · 가고 싶은 곳 고르기</span></h3>
+          {groups.map((g) => (
+            <button key={g.id} className="row-btn" onClick={() => onTrip(g)}>
+              <span>{g.name} <span className="muted small">멤버와 함께 고르기</span></span>
+              <span className="muted">›</span>
+            </button>
+          ))}
+        </section>
+      )}
     </div>
+  );
+}
+
+// 그룹 선택 화면에서 들어가는 🍊 제주 여행. 고른 사람 이름을 보여 주려고 그룹 멤버를 불러온다
+function TripScreen({ user, group, onExit }) {
+  const [board, setBoard] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api.board(group.id).then(setBoard).catch((e) => setError(e.message));
+  }, [group.id]);
+  if (error) return <div className="center-screen"><p className="error">{error}</p><button className="btn" onClick={onExit}>돌아가기</button></div>;
+  const loading = <div className="center-screen muted">제주 여행 지도를 불러오는 중…</div>;
+  if (!board) return loading;
+  return (
+    <Suspense fallback={loading}>
+      <JejuTrip user={user} group={group} board={board} onExit={onExit} />
+    </Suspense>
   );
 }
 
@@ -2118,11 +2148,11 @@ function UsageGuide({ onBack }) {
 
         <GuideSection title="🍊 제주 여행">
           <ul>
-            <li>설정 → <b>🍊 제주 여행</b>을 누르면 여행 화면으로 넘어가요. 왼쪽 위 <b>‹ 데일리미션</b>으로 돌아와요</li>
+            <li>로그인하면 나오는 <b>그룹 선택 화면 맨 아래</b> <b>🍊 제주 여행</b>에서 함께 고를 그룹을 누르면 여행 화면으로 넘어가요. 왼쪽 위 <b>‹ 데일리미션</b>으로 돌아와요</li>
             <li><b>🗺 지도</b>: 가고 싶은 곳 리스트(1028곳)가 핀으로 떠요. 가까운 핀은 숫자 묶음으로 보이고, 확대하면 풀려요</li>
-            <li>위쪽에서 <b>지역 · 종류 · 출처</b>로 거르고, 이름이나 메모로 찾을 수 있어요</li>
+            <li><b>📍 지역 ▾</b>, <b>🏷 종류 ▾</b>를 누르면 아래로 목록이 펼쳐져요. 줄마다 몇 곳인지 보여요</li><li>지역은 하나를 누르면 바로 바뀌어요. 종류는 처음 누른 것<b>만</b> 보이고, 더 누르면 함께 보이고, 다시 누르면 빠져요. <b>전체 종류</b>를 누르면 처음처럼 모두 보여요</li><li>출처(네이버·인스타)로 거르거나, 이름·메모로 찾을 수도 있어요</li>
             <li><b>겨울에 갈 수 있는 곳만</b>이 처음부터 켜져 있어요. 벚꽃·여름 한정처럼 12월 말~1월 초에 못 보는 곳은 숨겨요 (이름·메모로 짐작한 거라 틀릴 수 있어요)</li>
-            <li>핀을 누르면 카드가 열려요. <b>⭐ 꼭 / 👍 좋음 / 💤 시간 나면</b> 중 하나를 고르고, 같은 버튼을 다시 누르면 취소돼요</li>
+            <li>핀을 누르면 화면 아래에서 <b>장소 창</b>이 올라오고, 누른 핀은 보라 테두리로 크게 보여요. <b>⭐ 꼭 / 👍 좋음 / 💤 시간 나면</b> 중 하나를 고르고, 같은 버튼을 다시 누르면 취소돼요. ✕나 지도 빈 곳을 누르면 창이 닫혀요</li>
             <li>고른 것은 <b>같은 그룹 사람 모두</b>에게 보여요. 카드 아래 <b>고른 사람</b>에서 누가 골랐는지 볼 수 있어요</li>
             <li>점선 핀은 위치가 확실하지 않은 곳이에요. 위치를 못 찾은 곳은 <b>위치 없는 곳 보기</b>에 따로 모여 있어요. <b>카카오맵에서 보기</b>로 확인해 주세요</li>
             <li><b>⭐ 고른 곳</b>: 내가 고른 곳 / 우리 모두가 고른 곳을 지역별로 봐요. 누르면 지도에서 그곳으로 가요</li>
@@ -2297,7 +2327,7 @@ function PersonalSettings({ user, onBack, onLogout, onDeleted }) {
 // ---------------------------------------------------------------------
 // 탭: 설정 (그룹, 멤버, 개인 설정으로 가기)
 // ---------------------------------------------------------------------
-function SettingsTab({ user, group, board, reload, onGroupChange, onLeaveGroup, onLeft, onSwitchUser, onLogout, onDeleted, onOpenTrip }) {
+function SettingsTab({ user, group, board, reload, onGroupChange, onLeaveGroup, onLeft, onSwitchUser, onLogout, onDeleted }) {
   const [view, setView] = useState('main');
   const [users, setUsers] = useState([]);
   const [copied, setCopied] = useState(false);
@@ -2350,10 +2380,6 @@ function SettingsTab({ user, group, board, reload, onGroupChange, onLeaveGroup, 
       </button>
       <button className="row-btn card personal-link" onClick={() => setView('guide')}>
         <span>📖 사용법 · 규칙 <span className="muted small">인증 · 휴일 · 알림 · 룰렛 · 방장</span></span>
-        <span className="muted">›</span>
-      </button>
-      <button className="row-btn card personal-link" onClick={onOpenTrip}>
-        <span>🍊 제주 여행 <span className="muted small">12/30 ~ 1/5 · 가고 싶은 곳 고르기</span></span>
         <span className="muted">›</span>
       </button>
 
@@ -2495,7 +2521,6 @@ function NotificationList({ notes: current, onClose }) {
 function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onLogout, onDeleted }) {
   const notif = useNotifications(user, group);
   const [showNotes, setShowNotes] = useState(false);
-  const [trip, setTrip] = useState(false); // 설정 → 🍊 제주 여행
   const openNotes = () => { setShowNotes(true); notif.clearToast(); notif.markRead(); };
   const [tab, setTab] = useState('today');
   const [board, setBoard] = useState(null);
@@ -2522,14 +2547,6 @@ function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onL
   }, [board, me, group.name, onLeaveGroup]);
 
   if (!board || !me) return <div className="center-screen muted">불러오는 중…</div>;
-
-  if (trip) {
-    return (
-      <Suspense fallback={<div className="center-screen muted">제주 여행 지도를 불러오는 중…</div>}>
-        <JejuTrip user={user} group={group} board={board} onExit={() => setTrip(false)} />
-      </Suspense>
-    );
-  }
 
   return (
     <MeContext.Provider value={user}>
@@ -2568,7 +2585,6 @@ function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onL
           onSwitchUser={onSwitchUser}
           onLogout={onLogout}
           onDeleted={onDeleted}
-          onOpenTrip={() => setTrip(true)}
         />
       )}
 
@@ -2589,6 +2605,7 @@ export default function App() {
   const [user, setUser] = useState(undefined);
   const [group, setGroup] = useState(null);
   const [recovering, setRecovering] = useState(false);
+  const [tripGroup, setTripGroup] = useState(null); // 🍊 제주 여행을 연 그룹
 
   useEffect(() => {
     const refresh = () => api.currentUser().then(setUser).catch(() => setUser(null));
@@ -2612,7 +2629,8 @@ export default function App() {
   if (recovering) return <NewPassword onDone={() => setRecovering(false)} />;
   if (!user) return IS_MOCK ? <Login onLogin={setUser} /> : <RealLogin />;
   if (user.needsNickname) return <NicknameSetup user={user} onDone={setUser} onLogout={logout} />;
-  if (!group) return <GroupPicker user={user} onPick={setGroup} onLogout={logout} />;
+  if (tripGroup) return <TripScreen user={user} group={tripGroup} onExit={() => setTripGroup(null)} />;
+  if (!group) return <GroupPicker user={user} onPick={setGroup} onTrip={setTripGroup} onLogout={logout} />;
   return (
     <GroupHome
       key={`${user.id}-${group.id}`}

@@ -1,7 +1,7 @@
 // =====================================================================
 // 🍊 제주 여행 (1단계): 지도에서 가고 싶은 곳을 보고 ⭐꼭 / 👍좋음 / 💤시간 나면 으로 고른다.
 // 장소 목록은 src/data/jeju_places.json (PDF 1028곳 + 카카오 좌표), 고르기는 api.tripPicks 에 저장.
-// 설정 → 🍊 제주 여행 으로 들어오고, 이 화면을 열 때만 지도와 장소 파일을 불러온다.
+// 그룹 선택 화면 맨 아래 🍊 제주 여행 으로 들어오고, 이 화면을 열 때만 지도와 장소 파일을 불러온다.
 // =====================================================================
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as L from 'leaflet';
@@ -37,35 +37,30 @@ function kakaoLink(p) {
   return `https://map.kakao.com/?q=${encodeURIComponent('제주 ' + p.name)}`;
 }
 
-function pinIcon(p, level) {
+function pinIcon(p, level, selected) {
   const c = CAT[p.cat];
+  const cls = ['trip-pin', p.match === 'check' && 'check', level && 'picked', selected && 'selected'].filter(Boolean).join(' ');
   return L.divIcon({
     className: 'trip-pin-wrap',
-    html: `<span class="trip-pin ${p.match === 'check' ? 'check' : ''} ${level ? 'picked' : ''}" style="--pin:${c.color}">${level ? LEVEL_SHORT[level] : c.icon}</span>`,
+    html: `<span class="${cls}" style="--pin:${c.color}">${level ? LEVEL_SHORT[level] : c.icon}</span>`,
     iconSize: [28, 28],
     iconAnchor: [14, 14],
   });
 }
 
-/** 장소 카드: 정보, 고르기 버튼, 고른 친구, 카카오맵 링크 */
-function PlaceCard({ place: p, myLevel, pickers, onPick, onClose, busy }) {
+/** 장소 카드: 정보, 고르기 버튼, 고른 친구, 카카오맵 링크. sheet 면 화면 아래에서 올라오는 창으로 뜬다 */
+function PlaceCard({ place: p, myLevel, pickers, onPick, onClose, busy, sheet }) {
   const c = CAT[p.cat];
   return (
-    <section className="card stack trip-card">
+    <section className={`card stack trip-card ${sheet ? 'trip-sheet' : ''}`}>
       <div className="trip-card-head">
         <div>
           <h3>{p.name}</h3>
           <div className="muted small">{p.region} · {c.icon} {c.label} · {SOURCE[p.source] || ''}</div>
         </div>
-        <button className="link" aria-label="닫기" onClick={onClose}>✕</button>
+        <button className="link trip-close" aria-label="닫기" onClick={onClose}>✕</button>
       </div>
-      {p.warning && <div className="trip-warn">⚠ {p.warning}</div>}
-      {p.season === 'winter' && <div className="trip-note winter">❄️ 겨울 추천</div>}
-      {p.season === 'off' && <div className="trip-note off">🌸 이번 여행 시기(12월 말)에는 보기 어려울 수 있어요</div>}
-      {p.detail && <p className="small">{p.detail}</p>}
-      {p.address && <p className="muted small">📍 {p.address}</p>}
-      {p.match === 'check' && <p className="muted small">⚠️ 카카오에서 찾은 위치가 PDF와 다를 수 있어요. 카카오맵에서 확인해 주세요.</p>}
-      {p.match === 'none' && <p className="muted small">📍 위치를 못 찾아서 지도에는 없어요. 카카오맵에서 이름으로 찾아보세요.</p>}
+      {/* 고르기 버튼은 위쪽에 둬서 스크롤 없이 바로 누를 수 있게 한다 */}
       <div className="trip-levels">
         {LEVELS.map((l) => (
           <button key={l.id} className={`chip ${myLevel === l.id ? 'on' : ''}`} disabled={busy} onClick={() => onPick(myLevel === l.id ? null : l.id)}>
@@ -76,6 +71,13 @@ function PlaceCard({ place: p, myLevel, pickers, onPick, onClose, busy }) {
       {pickers.length > 0 && (
         <div className="muted small">고른 사람: {pickers.map((x) => `${x.nickname} ${LEVEL_SHORT[x.level]}`).join(', ')}</div>
       )}
+      {p.warning && <div className="trip-warn">⚠ {p.warning}</div>}
+      {p.season === 'winter' && <div className="trip-note winter">❄️ 겨울 추천</div>}
+      {p.season === 'off' && <div className="trip-note off">🌸 이번 여행 시기(12월 말)에는 보기 어려울 수 있어요</div>}
+      {p.detail && <p className="small">{p.detail}</p>}
+      {p.address && <p className="muted small">📍 {p.address}</p>}
+      {p.match === 'check' && <p className="muted small">⚠️ 카카오에서 찾은 위치가 PDF와 다를 수 있어요. 카카오맵에서 확인해 주세요.</p>}
+      {p.match === 'none' && <p className="muted small">📍 위치를 못 찾아서 지도에는 없어요. 카카오맵에서 이름으로 찾아보세요.</p>}
       <div className="trip-links">
         <a className="btn small" href={kakaoLink(p)} target="_blank" rel="noreferrer">카카오맵에서 보기 ↗</a>
         {p.lat && (
@@ -87,10 +89,16 @@ function PlaceCard({ place: p, myLevel, pickers, onPick, onClose, busy }) {
 }
 
 /** Leaflet 지도: 보이는 장소를 핀으로, 가까운 핀은 숫자로 묶는다 */
-function TripMap({ places, levelOf, onSelect, focus, visible }) {
+function TripMap({ places, levelOf, onSelect, selId, focus, visible }) {
   const box = useRef(null);
   const map = useRef(null);
   const layer = useRef(null);
+  const markers = useRef(new Map()); // 장소 id → 핀 (선택한 핀 모양만 바꾸려고)
+  const shown = useRef(null); // 지금 크게 표시 중인 핀 id
+  const selRef = useRef(selId);
+  selRef.current = selId;
+  const pickRef = useRef(onSelect);
+  pickRef.current = onSelect;
 
   useEffect(() => {
     // 제주 밖으로 너무 멀리 나가지 않게 범위와 최소 확대를 정한다
@@ -104,6 +112,8 @@ function TripMap({ places, levelOf, onSelect, focus, visible }) {
       attribution: '&copy; OpenStreetMap',
     }).addTo(m);
     layer.current = new MarkerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 45 }).addTo(m);
+    // 지도 빈 곳을 누르면 열린 장소 창을 닫는다 (핀·숫자 묶음을 누를 때는 불리지 않는다)
+    m.on('click', () => pickRef.current(null));
     map.current = m;
     return () => m.remove();
   }, []);
@@ -111,13 +121,41 @@ function TripMap({ places, levelOf, onSelect, focus, visible }) {
   useEffect(() => {
     const g = layer.current;
     g.clearLayers();
+    markers.current = new Map();
     g.addLayers(
-      places.filter((p) => p.lat).map((p) =>
-        L.marker([p.lat, p.lng], { icon: pinIcon(p, levelOf(p.id)), title: p.name })
-          .on('click', () => onSelect(p.id))
-      )
+      places.filter((p) => p.lat).map((p) => {
+        const mk = L.marker([p.lat, p.lng], { icon: pinIcon(p, levelOf(p.id), p.id === selRef.current), title: p.name })
+          .on('click', () => pickRef.current(p.id));
+        mk.place = p;
+        markers.current.set(p.id, mk);
+        return mk;
+      })
     );
-  }, [places, levelOf, onSelect]);
+    shown.current = selRef.current;
+  }, [places, levelOf]);
+
+  // 고른 핀만 크게 테두리를 둘러 표시한다 (전체 핀을 다시 그리지 않고 두 개만 바꾼다)
+  useEffect(() => {
+    if (shown.current === selId) return;
+    for (const id of [shown.current, selId]) {
+      const mk = id && markers.current.get(id);
+      if (mk) mk.setIcon(pinIcon(mk.place, levelOf(id), id === selId));
+    }
+    shown.current = selId;
+  }, [selId, levelOf]);
+
+  // 누른 핀이 아래 장소 창에 가려지면, 핀이 창 위로 보이게 지도를 조금 옮긴다
+  useEffect(() => {
+    const mk = selId && markers.current.get(selId);
+    if (!mk || !map.current) return;
+    const t = setTimeout(() => {
+      const sheet = document.querySelector('.trip-sheet');
+      if (!sheet || !map.current) return;
+      const hidden = map.current.getContainer().getBoundingClientRect().bottom - sheet.getBoundingClientRect().top;
+      map.current.panInside(mk.getLatLng(), { paddingTopLeft: [30, 30], paddingBottomRight: [30, Math.max(hidden, 0) + 30] });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [selId]);
 
   // 목록에서 고른 장소로 지도를 옮긴다
   useEffect(() => {
@@ -142,7 +180,9 @@ export default function JejuTrip({ user, group, board, onExit }) {
   const [error, setError] = useState('');
   const [showNoPin, setShowNoPin] = useState(false);
   const [listWho, setListWho] = useState('me');
-  const [f, setF] = useState({ region: 'all', cats: Object.keys(CAT), source: 'all', winterOnly: true, mineOnly: false, q: '' });
+  // cats 가 비어 있으면 "전체 종류"
+  const [f, setF] = useState({ region: 'all', cats: [], source: 'all', winterOnly: true, mineOnly: false, q: '' });
+  const [drop, setDrop] = useState(null); // 펼친 목록: 'region' | 'cat' | null
 
   useEffect(() => {
     import('../data/jeju_places.json')
@@ -165,18 +205,26 @@ export default function JejuTrip({ user, group, board, onExit }) {
   }, [picks, names]);
   const levelOf = useCallback((id) => pickMap.get(id)?.find((p) => p.userId === user.id)?.level, [pickMap, user.id]);
 
-  const visible = useMemo(() => {
+  // 지역·종류를 뺀 나머지 조건 (펼친 목록의 "N곳" 숫자를 셀 때도 쓴다)
+  const baseList = useMemo(() => {
     if (!places) return [];
     const q = f.q.trim();
     return places.filter((p) =>
-      (f.region === 'all' || p.region === f.region) &&
-      f.cats.includes(p.cat) &&
       (f.source === 'all' || p.source === f.source || p.source === 'both') &&
       (!f.winterOnly || p.season !== 'off') &&
       (!f.mineOnly || levelOf(p.id)) &&
       (!q || `${p.name} ${p.detail || ''}`.includes(q))
     );
-  }, [places, f, levelOf]);
+  }, [places, f.source, f.winterOnly, f.mineOnly, f.q, levelOf]);
+  const inRegion = (p) => f.region === 'all' || p.region === f.region;
+  const inCats = (p) => f.cats.length === 0 || f.cats.includes(p.cat);
+  const visible = useMemo(
+    () => baseList.filter((p) => (f.region === 'all' || p.region === f.region) && (f.cats.length === 0 || f.cats.includes(p.cat))),
+    [baseList, f.region, f.cats]
+  );
+  // 지역별 수는 지금 고른 종류 안에서, 종류별 수는 지금 고른 지역 안에서 센다
+  const regionCount = (r) => baseList.filter((p) => inCats(p) && (r === 'all' || p.region === r)).length;
+  const catCount = (c) => baseList.filter((p) => inRegion(p) && p.cat === c).length;
   const noPin = visible.filter((p) => !p.lat);
 
   const byId = useMemo(() => new Map((places || []).map((p) => [p.id, p])), [places]);
@@ -198,7 +246,10 @@ export default function JejuTrip({ user, group, board, onExit }) {
   };
 
   const setFilter = (patch) => setF((x) => ({ ...x, ...patch }));
+  // 처음 누르면 그 종류만, 더 누르면 함께, 다시 누르면 빠지고, 하나도 안 남으면 전체로 돌아간다
   const toggleCat = (c) => setFilter({ cats: f.cats.includes(c) ? f.cats.filter((x) => x !== c) : [...f.cats, c] });
+  // 버튼이 좁아서 하나면 "🍚 밥집", 여러 개면 아이콘만 ("🍚☕")
+  const catLabel = f.cats.length === 0 ? '전체' : f.cats.length === 1 ? `${CAT[f.cats[0]].icon} ${CAT[f.cats[0]].label}` : f.cats.map((c) => CAT[c].icon).join('');
   const openPlace = (p) => {
     setSelId(p.id);
     if (p.lat) { setTab('map'); setFocus({ lat: p.lat, lng: p.lng, t: Date.now() }); }
@@ -207,6 +258,8 @@ export default function JejuTrip({ user, group, board, onExit }) {
 
   const card = selected && (
     <PlaceCard
+      key={selected.id}
+      sheet={tab === 'map'}
       place={selected}
       myLevel={levelOf(selected.id)}
       pickers={pickMap.get(selected.id) || []}
@@ -237,17 +290,40 @@ export default function JejuTrip({ user, group, board, onExit }) {
         <div style={{ display: tab === 'map' ? 'contents' : 'none' }}>
           <section className="card stack trip-filters">
             <input type="search" placeholder="장소 이름이나 메모로 찾기 (예: 노을, 흑돼지)" value={f.q} onChange={(e) => setFilter({ q: e.target.value })} />
-            <div className="chips-scroll">
-              <button className={`chip ${f.region === 'all' ? 'on' : ''}`} onClick={() => setFilter({ region: 'all' })}>전체 지역</button>
-              {REGIONS.map((r) => (
-                <button key={r} className={`chip ${f.region === r ? 'on' : ''}`} onClick={() => setFilter({ region: r })}>{r}</button>
-              ))}
+            {/* 지역 · 종류: 누르면 아래로 목록이 펼쳐진다 */}
+            <div className="trip-drops">
+              <button className={`trip-drop-btn ${drop === 'region' ? 'open' : ''} ${f.region !== 'all' ? 'set' : ''}`} onClick={() => setDrop(drop === 'region' ? null : 'region')}>
+                <span>📍 지역: <b>{f.region === 'all' ? '전체' : f.region}</b></span><span className="caret">▾</span>
+              </button>
+              <button className={`trip-drop-btn ${drop === 'cat' ? 'open' : ''} ${f.cats.length ? 'set' : ''}`} onClick={() => setDrop(drop === 'cat' ? null : 'cat')}>
+                <span>🏷 종류: <b>{catLabel}</b></span><span className="caret">▾</span>
+              </button>
             </div>
-            <div className="chips-scroll">
-              {Object.entries(CAT).map(([k, c]) => (
-                <button key={k} className={`chip ${f.cats.includes(k) ? 'on' : ''}`} onClick={() => toggleCat(k)}>{c.icon} {c.label}</button>
-              ))}
-            </div>
+            {drop === 'region' && (
+              <div className="trip-drop-list">
+                {['all', ...REGIONS].map((r) => (
+                  <button key={r} className={`trip-drop-item ${f.region === r ? 'on' : ''}`} onClick={() => { setFilter({ region: r }); setDrop(null); }}>
+                    <span>{f.region === r ? '✓ ' : ''}{r === 'all' ? '전체 지역' : r}</span>
+                    <span className="muted small">{regionCount(r)}곳</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {drop === 'cat' && (
+              <div className="trip-drop-list">
+                <button className={`trip-drop-item ${f.cats.length === 0 ? 'on' : ''}`} onClick={() => setFilter({ cats: [] })}>
+                  <span>{f.cats.length === 0 ? '✓ ' : ''}전체 종류</span>
+                  <span className="muted small">{baseList.filter(inRegion).length}곳</span>
+                </button>
+                {Object.entries(CAT).map(([k, c]) => (
+                  <button key={k} className={`trip-drop-item ${f.cats.includes(k) ? 'on' : ''}`} onClick={() => toggleCat(k)}>
+                    <span>{f.cats.includes(k) ? '✓ ' : ''}{c.icon} {c.label}</span>
+                    <span className="muted small">{catCount(k)}곳</span>
+                  </button>
+                ))}
+                <button className="btn small trip-drop-done" onClick={() => setDrop(null)}>다 골랐어요</button>
+              </div>
+            )}
             <div className="chips-scroll">
               <button className={`chip ${f.winterOnly ? 'on' : ''}`} onClick={() => setFilter({ winterOnly: !f.winterOnly })}>❄️ 겨울에 갈 수 있는 곳만</button>
               <button className={`chip ${f.mineOnly ? 'on' : ''}`} onClick={() => setFilter({ mineOnly: !f.mineOnly })}>⭐ 내가 고른 곳만</button>
@@ -274,8 +350,9 @@ export default function JejuTrip({ user, group, board, onExit }) {
             )}
           </section>
 
-          <TripMap places={visible} levelOf={levelOf} onSelect={onSelect} focus={focus} visible={tab === 'map'} />
-          {card || <p className="muted small center-text">핀을 누르면 장소 정보와 고르기 버튼이 나와요. 숫자 동그라미를 누르면 확대돼요.</p>}
+          <TripMap places={visible} levelOf={levelOf} onSelect={onSelect} selId={selId} focus={focus} visible={tab === 'map'} />
+          <p className="muted small center-text">핀을 누르면 장소 정보와 고르기 버튼이 아래에서 올라와요. 숫자 동그라미를 누르면 확대돼요.</p>
+          {tab === 'map' && card}
         </div>
       )}
 

@@ -508,6 +508,38 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .trip-pin { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; background: #fff; border: 3px solid var(--pin); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
 .trip-pin.check { border-style: dashed; }
 .trip-pin.picked { background: #fff6d6; border-color: #f0a500; transform: scale(1.15); }
+/* 지금 열어 본 핀: 크게 + 보라 테두리 */
+.trip-pin.selected { transform: scale(1.45); box-shadow: 0 0 0 4px var(--primary), 0 2px 8px rgba(0, 0, 0, 0.4); }
+.trip-pin-wrap:has(.selected) { z-index: 10000 !important; }
+/* 핀을 누르면 아래 탭 바 바로 위에서 올라오는 장소 창 */
+.trip-sheet {
+  position: fixed; z-index: 40; left: 50%; transform: translateX(-50%);
+  bottom: calc(66px + env(safe-area-inset-bottom)); width: min(100% - 16px, 464px);
+  max-height: 40vh; overflow-y: auto; box-shadow: 0 -4px 24px rgba(30, 20, 80, 0.22);
+  animation: sheet-up 0.2s ease-out;
+}
+@keyframes sheet-up { from { opacity: 0; transform: translate(-50%, 24px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.trip-close { font-size: 20px; padding: 0 4px; }
+/* 지역 · 종류 펼침 목록 */
+.trip-drops { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.trip-drop-btn {
+  font: inherit; font-size: 14px; color: var(--text); text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); cursor: pointer; min-width: 0;
+}
+.trip-drop-btn > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trip-drop-btn.set { border-color: var(--primary); background: var(--primary-soft); }
+.trip-drop-btn.open { border-color: var(--primary); }
+.trip-drop-btn .caret { color: var(--muted); transition: transform 0.15s; }
+.trip-drop-btn.open .caret { transform: rotate(180deg); }
+.trip-drop-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; animation: drop-down 0.15s ease-out; }
+@keyframes drop-down { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.trip-drop-item {
+  font: inherit; font-size: 15px; color: var(--text); display: flex; justify-content: space-between; align-items: center;
+  padding: 11px 14px; border: none; border-bottom: 1px solid var(--line); background: var(--card); cursor: pointer; text-align: left;
+}
+.trip-drop-item:last-child { border-bottom: none; }
+.trip-drop-item.on { background: var(--primary-soft); color: var(--primary); font-weight: 700; }
+.trip-drop-done { margin: 8px; }
 .trip-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .trip-warn { font-size: 13px; color: #d63031; background: var(--danger-soft); border-radius: 10px; padding: 6px 10px; }
 .trip-note { font-size: 13px; border-radius: 10px; padding: 6px 10px; }
