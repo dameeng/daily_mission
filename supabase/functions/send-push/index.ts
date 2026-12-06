@@ -41,7 +41,7 @@ async function setup() {
   const vapidKeys = await webpush.importVapidKeys(exported, { extractable: false });
   publicKey = await webpush.exportApplicationServerKey(vapidKeys);
   appServer = await webpush.ApplicationServer.new({
-    contactInformation: "https://dameeng.github.io/daily_mission/",
+    contactInformation: "https://dameeng.github.io/woorikkiri_app/",
     vapidKeys,
   });
 }

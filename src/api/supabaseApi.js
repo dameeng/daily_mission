@@ -16,7 +16,7 @@ export const supabase = URL_ && KEY_ ? createClient(URL_, KEY_) : null;
 
 export class ApiError extends Error {}
 
-// 로그인 후 돌아올 주소. 배포 사이트에서는 https://dameeng.github.io/daily_mission/ 이 된다
+// 로그인 후 돌아올 주소. 배포 사이트에서는 https://dameeng.github.io/woorikkiri_app/ 이 된다
 const appUrl = () => location.origin + import.meta.env.BASE_URL;
 
 /** Supabase 오류를 사용자에게 보여줄 한국어 메시지로 바꾼다 */

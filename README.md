@@ -2,7 +2,7 @@
 
 친구들과 각자 미션을 정하고, 매일 사진으로 인증해서 공유하는 앱입니다.
 
-👉 **사이트 주소: https://dameeng.github.io/daily_mission/**
+👉 **사이트 주소: https://dameeng.github.io/woorikkiri_app/**
 
 휴대폰에서는 위 주소를 열고 **홈 화면에 추가**하면 앱처럼 쓸 수 있습니다.
 - 아이폰: **Safari**로 열기 → 공유 버튼(□↑) → **홈 화면에 추가**
@@ -104,9 +104,9 @@ VITE_SUPABASE_ANON_KEY=복사한 publishable 키
 
 ### 4. 로그인 주소 설정
 **Authentication → URL Configuration**
-- **Site URL:** `https://dameeng.github.io/daily_mission/`
+- **Site URL:** `https://dameeng.github.io/woorikkiri_app/`
 - **Redirect URLs:** 아래를 모두 추가
-  - `https://dameeng.github.io/daily_mission/` (배포 사이트)
+  - `https://dameeng.github.io/woorikkiri_app/` (배포 사이트)
   - `http://localhost:5173` (내 컴퓨터에서 개발할 때)
 
 가입 확인 메일과 비밀번호 재설정 메일의 링크가 이 주소로 돌아옵니다.
@@ -135,7 +135,7 @@ VITE_SUPABASE_ANON_KEY=복사한 publishable 키
 - 회원 탈퇴 시 사진 파일과 프로필·미션·인증 기록이 모두 지워집니다
 
 ## 배포 (GitHub Pages)
-사이트 주소: **https://dameeng.github.io/daily_mission/**
+사이트 주소: **https://dameeng.github.io/woorikkiri_app/**
 
 - `master`에 올리면 `.github/workflows/deploy.yml`이 자동으로 빌드하고 배포합니다 (1~2분)
 - `deploy.yml`은 **깃허브 웹사이트에서만** 만들고 고치세요. 소스트리로 올리면 `workflow` 권한 오류가 납니다

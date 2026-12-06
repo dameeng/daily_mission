@@ -2,11 +2,11 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
-// GitHub Pages 는 https://dameeng.github.io/daily_mission/ 아래에서 열리므로
-// 배포용 빌드와 빌드 미리보기일 때만 경로를 /daily_mission/ 로 맞춘다.
+// GitHub Pages 는 https://dameeng.github.io/woorikkiri_app/ 아래에서 열리므로
+// 배포용 빌드와 빌드 미리보기일 때만 경로를 /woorikkiri_app/ 로 맞춘다.
 // 개발 서버(npm run dev)는 그대로 / 를 쓴다.
 export default defineConfig(({ command, isPreview }) => ({
-  base: command === 'build' || isPreview ? '/daily_mission/' : '/',
+  base: command === 'build' || isPreview ? '/woorikkiri_app/' : '/',
   plugins: [
     react(),
     // 홈 화면에 추가하면 앱처럼 열리게 하는 설정 (PWA)
