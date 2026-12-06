@@ -8,7 +8,7 @@ self.addEventListener('push', (event) => {
     data = { body: event.data ? event.data.text() : '' };
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || '데일리미션', {
+    self.registration.showNotification(data.title || '우리끼리', {
       body: data.body || '새 알림이 있어요',
       icon: 'pwa-192.png',
       badge: 'pwa-192.png',

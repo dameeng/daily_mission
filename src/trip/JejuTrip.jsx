@@ -185,7 +185,7 @@ function TripMap({ places, levelOf, onSelect, selId, focus, visible, planPins })
   return <div ref={box} className="trip-map" />;
 }
 
-export default function JejuTrip({ user, group, board, onExit }) {
+export default function JejuTrip({ user, trip, onExit, onLeave }) {
   const [places, setPlaces] = useState(null);
   const [picks, setPicks] = useState([]);
   const [tab, setTab] = useState('map');
@@ -204,31 +204,28 @@ export default function JejuTrip({ user, group, board, onExit }) {
       .catch(() => setError('장소 목록을 불러오지 못했어요'));
   }, []);
 
-  const loadPicks = useCallback(() => api.tripPicks(group.id).then(setPicks).catch((e) => setError(e.message)), [group.id]);
+  const loadPicks = useCallback(() => api.tripPicks(trip.id).then(setPicks).catch((e) => setError(e.message)), [trip.id]);
   useEffect(() => { loadPicks(); }, [loadPicks]);
 
   // 사람별 여행 정보(이름·도착·떠남)와 숙소·고정 일정
   const [infos, setInfos] = useState([]);
   const [events, setEvents] = useState([]);
   const loadPlan = useCallback(
-    () => Promise.all([api.tripMembers(group.id), api.tripEvents(group.id)])
+    () => Promise.all([api.tripMembers(trip.id), api.tripEvents(trip.id)])
       .then(([i, e]) => { setInfos(i); setEvents(e); })
       .catch((e) => setError(e.message)),
-    [group.id]
+    [trip.id]
   );
   useEffect(() => { loadPlan(); }, [loadPlan]);
   // 탭을 바꿀 때마다 친구들이 바꾼 일정을 새로 불러온다
   useEffect(() => { if (tab === 'plan' || tab === 'map') loadPlan(); }, [tab, loadPlan]);
 
-  const members = useMemo(() => board.map((m) => ({ id: m.user.id, nickname: m.user.nickname })), [board]);
+  // 여행방에 들어온 사람들 (미션 그룹과 상관없이 초대코드로 들어온 사람)
+  const members = useMemo(() => infos.map((i) => ({ id: i.userId, nickname: i.nickname })), [infos]);
   // 여행에서 쓸 이름이 있으면 그 이름, 없으면 닉네임
-  const names = useMemo(() => {
-    const m = new Map(board.map((b) => [b.user.id, b.user.nickname]));
-    infos.forEach((i) => { if (i.name && m.has(i.userId)) m.set(i.userId, i.name); });
-    return m;
-  }, [board, infos]);
+  const names = useMemo(() => new Map(infos.map((i) => [i.userId, i.name || i.nickname])), [infos]);
   const nameOf = useCallback((id) => names.get(id) || '나간 사람', [names]);
-  // 지금 그룹에 있는 사람이 고른 것만
+  // 지금 여행방에 있는 사람이 고른 것만
   const pickMap = useMemo(() => {
     const m = new Map();
     picks.filter((p) => names.has(p.userId)).forEach((p) => {
@@ -269,7 +266,7 @@ export default function JejuTrip({ user, group, board, onExit }) {
     // 화면에 먼저 반영하고 저장한다
     setPicks((xs) => [...xs.filter((x) => !(x.userId === user.id && x.placeId === placeId)), ...(level ? [{ userId: user.id, placeId, level }] : [])]);
     try {
-      await api.setTripPick(user.id, group.id, placeId, level);
+      await api.setTripPick(user.id, trip.id, placeId, level);
     } catch (e) {
       setError(e.message);
       loadPicks();
@@ -304,9 +301,34 @@ export default function JejuTrip({ user, group, board, onExit }) {
     setTab('map');
     setFocus({ lat: x.lat, lng: x.lng, t: Date.now() });
   };
-  const saveMember = async (v) => { await api.saveTripMember(user.id, group.id, v); await loadPlan(); };
-  const saveEvent = async (ev) => { await api.saveTripEvent(group.id, ev); await loadPlan(); };
+  const saveMember = async (v) => { await api.saveTripMember(user.id, trip.id, v); await loadPlan(); };
+  const saveEvent = async (ev) => { await api.saveTripEvent(trip.id, ev); await loadPlan(); };
   const deleteEvent = async (id) => { await api.deleteTripEvent(id); await loadPlan(); };
+
+  // 여행방 정보 (👥 버튼)
+  const [roomOpen, setRoomOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(trip.inviteCode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setError('복사하지 못했어요. 코드를 길게 눌러 복사해 주세요');
+    }
+  };
+  const leave = async () => {
+    const last = members.length <= 1;
+    if (!window.confirm(last
+      ? '마지막 사람이라 나가면 이 여행방(고른 곳·일정·채팅)이 모두 지워져요. 나갈까요?'
+      : '여행방에서 나갈까요? 내가 고른 곳은 지워지고, 일정과 채팅은 남아요.')) return;
+    try {
+      await api.leaveTrip(user.id, trip.id);
+      onLeave();
+    } catch (e) {
+      setError(e.message);
+    }
+  };
 
   const card = selected && (
     <PlaceCard
@@ -331,9 +353,28 @@ export default function JejuTrip({ user, group, board, onExit }) {
   return (
     <div className={`page with-tabs trip ${tab === 'chat' ? 'chat-open' : ''}`}>
       <header className="topbar">
-        <button className="link back-link" onClick={onExit}>‹ 데일리미션</button>
-        <h2>🍊 제주 여행 <span className="muted small">{TRIP_DATES}</span></h2>
+        <button className="link back-link" onClick={onExit}>‹ 우리끼리</button>
+        <h2>🍊 {trip.name} <span className="muted small">{TRIP_DATES}</span></h2>
+        <button className="link" onClick={() => setRoomOpen((x) => !x)}>👥 {members.length}명</button>
       </header>
+
+      {/* 여행방 정보: 초대코드 · 들어온 사람 · 나가기 */}
+      {roomOpen && (
+        <section className="card stack">
+          <div className="invite">
+            <span className="muted small">여행 초대코드</span>
+            <b className="code">{trip.inviteCode}</b>
+            <button className="btn small" onClick={copyCode}>{copied ? '복사됨 ✓' : '복사'}</button>
+          </div>
+          <p className="muted small">이 코드를 받은 친구는 그룹 선택 화면 맨 아래 🍊 제주 여행 → <b>코드로 참여</b>에서 들어올 수 있어요. 미션 그룹이 달라도 괜찮아요.</p>
+          <div className="trip-chips">
+            {members.map((m) => (
+              <span key={m.id} className="chip on">{trip.ownerId === m.id ? '👑 ' : ''}{nameOf(m.id)}{names.get(m.id) !== m.nickname ? ` (${m.nickname})` : ''}</span>
+            ))}
+          </div>
+          <button className="btn danger small" onClick={leave}>여행방 나가기</button>
+        </section>
+      )}
 
       {error && <div className="error">{error}</div>}
       {!places && <div className="center-screen muted">지도와 장소를 불러오는 중…</div>}
@@ -444,7 +485,7 @@ export default function JejuTrip({ user, group, board, onExit }) {
       )}
 
       {places && tab === 'chat' && (
-        <TripChat user={user} groupId={group.id} nameOf={nameOf} places={places} onOpenPlace={openPlace} />
+        <TripChat user={user} tripId={trip.id} nameOf={nameOf} places={places} onOpenPlace={openPlace} />
       )}
 
       <nav className="tabs">

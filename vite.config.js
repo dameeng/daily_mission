@@ -14,9 +14,9 @@ export default defineConfig(({ command, isPreview }) => ({
       registerType: 'autoUpdate', // 새로 배포하면 다음 실행 때 자동으로 최신 버전
       includeAssets: ['favicon.png', 'apple-touch-icon.png'],
       manifest: {
-        name: '데일리미션',
-        short_name: '데일리미션',
-        description: '매일 한 가지, 친구들과 함께 사진으로 인증해요',
+        name: '우리끼리',
+        short_name: '우리끼리',
+        description: '친구들끼리 매일 미션 인증하고, 여행도 같이 짜요',
         lang: 'ko',
         theme_color: '#6c5ce7',
         background_color: '#f4f3fb',

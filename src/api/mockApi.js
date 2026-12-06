@@ -50,13 +50,13 @@ function run(fn, write = true) {
 
 // ----- 제주 여행 도우미 -----
 const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
-function tripName(db, groupId, userId) {
-  const t = (db.tripMembers || []).find((m) => m.groupId === groupId && m.userId === userId);
+function tripName(db, tripId, userId) {
+  const t = (db.tripMembers || []).find((m) => m.tripId === tripId && m.userId === userId);
   return t?.name || db.users.find((u) => u.id === userId)?.nickname || '누군가';
 }
-function tripSystem(db, groupId, userId, body) {
+function tripSystem(db, tripId, userId, body) {
   db.tripMessages = db.tripMessages || [];
-  db.tripMessages.push({ id: nextMsgId(db), groupId, userId, kind: 'system', body, placeId: null, createdAt: new Date().toISOString() });
+  db.tripMessages.push({ id: nextMsgId(db), tripId, userId, kind: 'system', body, placeId: null, createdAt: new Date().toISOString() });
 }
 const nextMsgId = (db) => Math.max(0, ...(db.tripMessages || []).map((m) => m.id)) + 1;
 
@@ -489,37 +489,90 @@ export const api = {
       if (ch) notify(db, 'comment', ch, comment);
     }),
 
-  // ----- 제주 여행 -----
-  tripPicks: (groupId) =>
-    run((db) => db.tripPicks.filter((p) => p.groupId === groupId).map(({ userId, placeId, level }) => ({ userId, placeId, level })), false),
-
-  setTripPick: (userId, groupId, placeId, level) =>
+  // ----- 제주 여행방 (미션 그룹과 따로, 초대코드로 참여) -----
+  myTrips: () =>
     run((db) => {
-      if (level && !['must', 'good', 'maybe'].includes(level)) throw new ApiError('고르기 단계가 올바르지 않아요');
-      db.tripPicks = db.tripPicks.filter((p) => !(p.groupId === groupId && p.userId === userId && p.placeId === placeId));
-      if (level) db.tripPicks.push({ groupId, userId, placeId, level });
+      const mine = new Set((db.tripMembers || []).filter((m) => m.userId === db.session).map((m) => m.tripId));
+      return (db.trips || []).filter((t) => mine.has(t.id)).map((t) => ({
+        ...t, memberCount: db.tripMembers.filter((m) => m.tripId === t.id).length,
+      }));
+    }, false),
+
+  createTrip: (userId, name) =>
+    run((db) => {
+      const n = name.trim();
+      if (!n) throw new ApiError('여행방 이름을 입력해 주세요');
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code;
+      do code = Array.from({ length: 8 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+      while ((db.trips || []).some((t) => t.inviteCode === code));
+      const t = { id: uid(), name: n.slice(0, 30), inviteCode: code, ownerId: userId };
+      db.trips = [...(db.trips || []), t];
+      db.tripMembers = [...(db.tripMembers || []), { tripId: t.id, userId, name: null, arriveAt: null, leaveAt: null }];
+      return t;
     }),
 
-  tripMembers: (groupId) =>
-    run((db) => (db.tripMembers || []).filter((m) => m.groupId === groupId).map(({ groupId: _g, ...m }) => m), false),
+  joinTrip: (userId, code) =>
+    run((db) => {
+      const t = (db.trips || []).find((x) => x.inviteCode === code.trim().toUpperCase());
+      if (!t) throw new ApiError('여행 초대코드를 찾을 수 없어요');
+      if (!(db.tripMembers || []).some((m) => m.tripId === t.id && m.userId === userId)) {
+        db.tripMembers = [...(db.tripMembers || []), { tripId: t.id, userId, name: null, arriveAt: null, leaveAt: null }];
+        tripSystem(db, t.id, userId, `${tripName(db, t.id, userId)}님이 여행방에 들어왔어요`);
+      }
+      return t;
+    }),
 
-  saveTripMember: (userId, groupId, { name, arriveAt, leaveAt }) =>
+  leaveTrip: (userId, tripId) =>
+    run((db) => {
+      if (!(db.tripMembers || []).some((m) => m.tripId === tripId && m.userId === userId)) return;
+      tripSystem(db, tripId, userId, `${tripName(db, tripId, userId)}님이 여행방을 나갔어요`);
+      db.tripPicks = db.tripPicks.filter((p) => !(p.tripId === tripId && p.userId === userId));
+      db.tripMembers = db.tripMembers.filter((m) => !(m.tripId === tripId && m.userId === userId));
+      const left = db.tripMembers.filter((m) => m.tripId === tripId);
+      if (left.length === 0) {
+        // 아무도 없으면 여행방과 그 안의 것을 모두 지운다
+        db.trips = db.trips.filter((t) => t.id !== tripId);
+        db.tripPicks = db.tripPicks.filter((p) => p.tripId !== tripId);
+        db.tripEvents = (db.tripEvents || []).filter((e) => e.tripId !== tripId);
+        db.tripMessages = (db.tripMessages || []).filter((m) => m.tripId !== tripId);
+      } else {
+        db.trips = db.trips.map((t) => (t.id === tripId && t.ownerId === userId ? { ...t, ownerId: left[0].userId } : t));
+      }
+    }),
+
+  tripPicks: (tripId) =>
+    run((db) => db.tripPicks.filter((p) => p.tripId === tripId).map(({ userId, placeId, level }) => ({ userId, placeId, level })), false),
+
+  setTripPick: (userId, tripId, placeId, level) =>
+    run((db) => {
+      if (level && !['must', 'good', 'maybe'].includes(level)) throw new ApiError('고르기 단계가 올바르지 않아요');
+      db.tripPicks = db.tripPicks.filter((p) => !(p.tripId === tripId && p.userId === userId && p.placeId === placeId));
+      if (level) db.tripPicks.push({ tripId, userId, placeId, level });
+    }),
+
+  tripMembers: (tripId) =>
+    run((db) => (db.tripMembers || []).filter((m) => m.tripId === tripId).map(({ tripId: _t, ...m }) => ({
+      ...m, nickname: db.users.find((u) => u.id === m.userId)?.nickname || '알 수 없음',
+    })), false),
+
+  saveTripMember: (userId, tripId, { name, arriveAt, leaveAt }) =>
     run((db) => {
       const n = name?.trim() || null;
       if (n && n.length > 10) throw new ApiError('이름은 10자까지 쓸 수 있어요');
       if (arriveAt && leaveAt && arriveAt > leaveAt) throw new ApiError('떠나는 시각이 도착보다 빨라요');
-      const old = (db.tripMembers || []).find((m) => m.groupId === groupId && m.userId === userId);
-      db.tripMembers = (db.tripMembers || []).filter((m) => m !== old);
-      db.tripMembers.push({ groupId, userId, name: n, arriveAt: arriveAt || null, leaveAt: leaveAt || null });
-      if (arriveAt && leaveAt && (!old || old.arriveAt !== arriveAt || old.leaveAt !== leaveAt)) {
-        tripSystem(db, groupId, userId, `${tripName(db, groupId, userId)}님이 여행 날짜를 ${md(arriveAt)} ${arriveAt.slice(11)} ~ ${md(leaveAt)} ${leaveAt.slice(11)}로 정했어요`);
+      const old = (db.tripMembers || []).find((m) => m.tripId === tripId && m.userId === userId);
+      if (!old) throw new ApiError('이 여행방 사람이 아니에요');
+      db.tripMembers = db.tripMembers.map((m) => (m === old ? { ...m, name: n, arriveAt: arriveAt || null, leaveAt: leaveAt || null } : m));
+      if (arriveAt && leaveAt && (old.arriveAt !== arriveAt || old.leaveAt !== leaveAt)) {
+        tripSystem(db, tripId, userId, `${tripName(db, tripId, userId)}님이 여행 날짜를 ${md(arriveAt)} ${arriveAt.slice(11)} ~ ${md(leaveAt)} ${leaveAt.slice(11)}로 정했어요`);
       }
     }),
 
-  tripEvents: (groupId) =>
-    run((db) => (db.tripEvents || []).filter((e) => e.groupId === groupId).sort((a, b) => a.startAt.localeCompare(b.startAt)), false),
+  tripEvents: (tripId) =>
+    run((db) => (db.tripEvents || []).filter((e) => e.tripId === tripId).sort((a, b) => a.startAt.localeCompare(b.startAt)), false),
 
-  saveTripEvent: (groupId, ev) =>
+  saveTripEvent: (tripId, ev) =>
     run((db) => {
       const title = ev.title?.trim();
       if (!title) throw new ApiError('이름을 입력해 주세요');
@@ -527,7 +580,7 @@ export const api = {
       if (ev.startAt > ev.endAt) throw new ApiError('끝나는 시각이 시작보다 빨라요');
       const me = db.session;
       db.tripEvents = db.tripEvents || [];
-      const row = { ...ev, title, memo: ev.memo?.trim() || null, groupId };
+      const row = { ...ev, title, memo: ev.memo?.trim() || null, tripId };
       if (ev.id) {
         db.tripEvents = db.tripEvents.map((e) => (e.id === ev.id ? { ...e, ...row } : e));
       } else {
@@ -535,7 +588,7 @@ export const api = {
         row.createdBy = me;
         db.tripEvents.push(row);
       }
-      tripSystem(db, groupId, me, `${tripName(db, groupId, me)}님이 ${md(row.startAt)} ${row.kind === 'stay' ? '숙소' : '일정'} "${title}"을(를) ${ev.id ? '바꿨어요' : '추가했어요'}`);
+      tripSystem(db, tripId, me, `${tripName(db, tripId, me)}님이 ${md(row.startAt)} ${row.kind === 'stay' ? '숙소' : '일정'} "${title}"을(를) ${ev.id ? '바꿨어요' : '추가했어요'}`);
     }),
 
   deleteTripEvent: (id) =>
@@ -543,24 +596,24 @@ export const api = {
       const e = (db.tripEvents || []).find((x) => x.id === id);
       if (!e) return;
       db.tripEvents = db.tripEvents.filter((x) => x.id !== id);
-      tripSystem(db, e.groupId, db.session, `${tripName(db, e.groupId, db.session)}님이 ${md(e.startAt)} ${e.kind === 'stay' ? '숙소' : '일정'} "${e.title}"을(를) 지웠어요`);
+      tripSystem(db, e.tripId, db.session, `${tripName(db, e.tripId, db.session)}님이 ${md(e.startAt)} ${e.kind === 'stay' ? '숙소' : '일정'} "${e.title}"을(를) 지웠어요`);
     }),
 
-  tripMessages: (groupId) => run((db) => (db.tripMessages || []).filter((m) => m.groupId === groupId).slice(-200), false),
+  tripMessages: (tripId) => run((db) => (db.tripMessages || []).filter((m) => m.tripId === tripId).slice(-200), false),
 
-  sendTripMessage: (userId, groupId, body, placeId) =>
+  sendTripMessage: (userId, tripId, body, placeId) =>
     run((db) => {
       const b = body.trim();
       if (!b) throw new ApiError('메시지를 입력해 주세요');
       db.tripMessages = db.tripMessages || [];
-      db.tripMessages.push({ id: nextMsgId(db), groupId, userId, kind: 'text', body: b.slice(0, 1000), placeId: placeId || null, createdAt: new Date().toISOString() });
+      db.tripMessages.push({ id: nextMsgId(db), tripId, userId, kind: 'text', body: b.slice(0, 1000), placeId: placeId || null, createdAt: new Date().toISOString() });
     }),
 
   /** 프로토타입은 실시간 대신 2초마다 새 메시지를 확인한다 (다른 탭에서 사용자를 바꿔 보낸 것도 보이게) */
-  subscribeTripMessages: (groupId, onNew) => {
-    let last = Math.max(0, ...(load().tripMessages || []).filter((m) => m.groupId === groupId).map((m) => m.id));
+  subscribeTripMessages: (tripId, onNew) => {
+    let last = Math.max(0, ...(load().tripMessages || []).filter((m) => m.tripId === tripId).map((m) => m.id));
     const t = setInterval(() => {
-      (load().tripMessages || []).filter((m) => m.groupId === groupId && m.id > last).forEach((m) => { last = m.id; onNew(m); });
+      (load().tripMessages || []).filter((m) => m.tripId === tripId && m.id > last).forEach((m) => { last = m.id; onNew(m); });
     }, 2000);
     return () => clearInterval(t);
   },
@@ -894,6 +947,13 @@ export const api = {
           db.holidays.push({ groupId: g.id, userId: u.id, date: hd, createdAt: new Date().toISOString() });
         }
       }
+      // 제주 여행방: 나·민지·준호가 들어간 방 하나, 그리고 코드로 들어가 보기용 방(서연 혼자, 코드 JEJUDEMO)
+      const nick = (n) => db.users.find((x) => x.nickname === n)?.id;
+      const tm = (tripId, userId) => ({ tripId, userId, name: null, arriveAt: null, leaveAt: null });
+      const t1 = { id: uid(), name: '우리 제주 여행', inviteCode: makeCode(db) + 'JJ', ownerId: userId };
+      const t2 = { id: uid(), name: '서연이네 제주', inviteCode: 'JEJUDEMO', ownerId: nick('서연') };
+      db.trips = [...(db.trips || []).filter((t) => t.inviteCode !== 'JEJUDEMO'), t1, t2];
+      db.tripMembers = [...(db.tripMembers || []), tm(t1.id, userId), tm(t1.id, nick('민지')), tm(t1.id, nick('준호')), tm(t2.id, nick('서연'))];
       return g;
     }),
 

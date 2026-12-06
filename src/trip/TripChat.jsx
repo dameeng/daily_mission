@@ -10,7 +10,7 @@ const kst = (iso, opt) => new Date(iso).toLocaleString('ko-KR', { timeZone: 'Asi
 const timeOf = (iso) => kst(iso, { hour: '2-digit', minute: '2-digit', hour12: false });
 const dateOf = (iso) => kst(iso, { month: 'long', day: 'numeric', weekday: 'short' });
 
-export default function TripChat({ user, groupId, nameOf, places, onOpenPlace }) {
+export default function TripChat({ user, tripId, nameOf, places, onOpenPlace }) {
   const [msgs, setMsgs] = useState(null);
   const [text, setText] = useState('');
   const [picking, setPicking] = useState(false);
@@ -25,10 +25,10 @@ export default function TripChat({ user, groupId, nameOf, places, onOpenPlace })
   useEffect(() => {
     let alive = true;
     const add = (m) => setMsgs((xs) => (xs && !xs.some((x) => x.id === m.id) ? [...xs, m] : xs));
-    api.tripMessages(groupId).then((xs) => alive && setMsgs(xs)).catch((e) => setError(e.message));
-    const stop = api.subscribeTripMessages(groupId, add);
+    api.tripMessages(tripId).then((xs) => alive && setMsgs(xs)).catch((e) => setError(e.message));
+    const stop = api.subscribeTripMessages(tripId, add);
     return () => { alive = false; stop(); };
-  }, [groupId]);
+  }, [tripId]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' });
@@ -40,12 +40,12 @@ export default function TripChat({ user, groupId, nameOf, places, onOpenPlace })
     setBusy(true);
     setError('');
     try {
-      await api.sendTripMessage(user.id, groupId, body, place?.id);
+      await api.sendTripMessage(user.id, tripId, body, place?.id);
       setText('');
       setPicking(false);
       setQ('');
       // Realtime 이 늦거나 끊겨도 내 메시지는 바로 보이게 한 번 더 불러온다
-      const xs = await api.tripMessages(groupId);
+      const xs = await api.tripMessages(tripId);
       setMsgs(xs);
     } catch (e) {
       setError(e.message);

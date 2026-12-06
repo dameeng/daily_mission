@@ -284,9 +284,9 @@ function RealLogin() {
 
   return (
     <div className="center-screen">
-      <div className="logo">✅</div>
-      <h1>데일리미션</h1>
-      <p className="muted">매일 한 가지, 친구들과 함께 인증해요</p>
+      <img className="logo-img" src={`${import.meta.env.BASE_URL}pwa-192.png`} alt="" />
+      <h1>우리끼리</h1>
+      <p className="muted">친구들끼리 매일 미션 인증하고, 여행도 같이 짜요</p>
       <div className="stack login-box">
         {PROVIDERS.includes('kakao') && (
           <button className="btn kakao" disabled={busy} onClick={() => go(() => api.signInWithProvider('kakao'))}>
@@ -420,9 +420,9 @@ function Login({ onLogin }) {
   };
   return (
     <div className="center-screen">
-      <div className="logo">✅</div>
-      <h1>데일리미션</h1>
-      <p className="muted">매일 한 가지, 친구들과 함께 인증해요</p>
+      <img className="logo-img" src={`${import.meta.env.BASE_URL}pwa-192.png`} alt="" />
+      <h1>우리끼리</h1>
+      <p className="muted">친구들끼리 매일 미션 인증하고, 여행도 같이 짜요</p>
       <form onSubmit={submit} className="stack">
         <input placeholder="닉네임" value={name} onChange={(e) => setName(e.target.value)} maxLength={20} autoFocus />
         <button className="btn primary" disabled={busy}>시작하기</button>
@@ -493,39 +493,63 @@ function GroupPicker({ user, onPick, onTrip, onLogout }) {
         </section>
       )}
 
-      {/* 🍊 제주 여행: 고른 곳은 그룹 사람끼리 공유하므로 그룹을 골라서 들어간다 */}
-      {groups.length > 0 && (
-        <section className="card">
-          <h3>🍊 제주 여행 <span className="muted small">12/30 ~ 1/5 · 가고 싶은 곳 고르기</span></h3>
-          {groups.map((g) => (
-            <button key={g.id} className="row-btn" onClick={() => onTrip(g)}>
-              <span>{g.name} <span className="muted small">멤버와 함께 고르기</span></span>
-              <span className="muted">›</span>
-            </button>
-          ))}
-        </section>
-      )}
+      <TripRooms user={user} onTrip={onTrip} />
     </div>
   );
 }
 
-// 그룹 선택 화면에서 들어가는 🍊 제주 여행. 고른 사람 이름을 보여 주려고 그룹 멤버를 불러온다
-function TripScreen({ user, group, onExit }) {
-  const [board, setBoard] = useState(null);
-  const [error, setError] = useState('');
+// 🍊 제주 여행방: 미션 그룹과 따로, 여행방을 만들거나 초대코드로 들어간다
+function TripRooms({ user, onTrip }) {
+  const [trips, setTrips] = useState(null);
+  const [mode, setMode] = useState(null); // 'new' | 'join' | null
+  const [name, setName] = useState('우리 제주 여행');
+  const [code, setCode] = useState('');
+  const { busy, error, go } = useAsync();
+
   useEffect(() => {
-    api.board(group.id).then(setBoard).catch((e) => setError(e.message));
-  }, [group.id]);
-  if (error) return <div className="center-screen"><p className="error">{error}</p><button className="btn" onClick={onExit}>돌아가기</button></div>;
-  const loading = <div className="center-screen muted">제주 여행 지도를 불러오는 중…</div>;
-  if (!board) return loading;
+    api.myTrips(user.id).then(setTrips).catch(() => setTrips([]));
+  }, [user.id]);
+
   return (
-    <Suspense fallback={loading}>
-      <JejuTrip user={user} group={group} board={board} onExit={onExit} />
-    </Suspense>
+    <section className="card stack">
+      <h3>🍊 제주 여행 <span className="muted small">12/30 ~ 1/5 · 여행방</span></h3>
+      {trips?.map((t) => (
+        <button key={t.id} className="row-btn" onClick={() => onTrip(t)}>
+          <span>{t.name} <span className="muted small">👥 {t.memberCount}명</span></span>
+          <span className="muted">›</span>
+        </button>
+      ))}
+      {trips?.length === 0 && <p className="muted small">여행방을 만들거나, 친구에게 받은 여행 초대코드로 들어가요. 미션 그룹과 따로라서 누구와도 함께 갈 수 있어요.</p>}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className={`btn small ${mode === 'new' ? 'primary' : ''}`} onClick={() => setMode(mode === 'new' ? null : 'new')}>+ 여행방 만들기</button>
+        <button className={`btn small ${mode === 'join' ? 'primary' : ''}`} onClick={() => setMode(mode === 'join' ? null : 'join')}>코드로 참여</button>
+      </div>
+      {mode === 'new' && (
+        <>
+          <input placeholder="여행방 이름" value={name} onChange={(e) => setName(e.target.value)} maxLength={30} />
+          <button className="btn primary" disabled={busy} onClick={() => go(async () => onTrip(await api.createTrip(user.id, name)))}>만들기</button>
+        </>
+      )}
+      {mode === 'join' && (
+        <>
+          <input placeholder="여행 초대코드" value={code} onChange={(e) => setCode(e.target.value.trim().toUpperCase())} maxLength={8} />
+          <button className="btn primary" disabled={busy} onClick={() => go(async () => onTrip(await api.joinTrip(user.id, code)))}>들어가기</button>
+        </>
+      )}
+      {error && <div className="error small">{error}</div>}
+    </section>
   );
 }
 
+// 🍊 제주 여행 화면 (지도·일정·채팅은 처음 열 때만 불러온다)
+function TripScreen({ user, trip, onExit }) {
+  const loading = <div className="center-screen muted">제주 여행 지도를 불러오는 중…</div>;
+  return (
+    <Suspense fallback={loading}>
+      <JejuTrip user={user} trip={trip} onExit={onExit} onLeave={onExit} />
+    </Suspense>
+  );
+}
 // ---------------------------------------------------------------------
 // 인증하기 (사진 필수)
 // ---------------------------------------------------------------------
@@ -2148,21 +2172,22 @@ function UsageGuide({ onBack }) {
 
         <GuideSection title="🍊 제주 여행">
           <ul>
-            <li>로그인하면 나오는 <b>그룹 선택 화면 맨 아래</b> <b>🍊 제주 여행</b>에서 함께 고를 그룹을 누르면 여행 화면으로 넘어가요. 왼쪽 위 <b>‹ 데일리미션</b>으로 돌아와요</li>
+            <li>로그인하면 나오는 <b>그룹 선택 화면 맨 아래</b> <b>🍊 제주 여행</b>에서 <b>여행방</b>을 만들거나, 친구에게 받은 <b>여행 초대코드</b>로 들어가요. 여행방은 <b>미션 그룹과 따로</b>라서 미션을 같이 안 하는 친구도 함께할 수 있어요</li>
+            <li>여행 화면 오른쪽 위 <b>👥 N명</b>을 누르면 <b>여행 초대코드</b>(복사 버튼), 들어온 사람, <b>여행방 나가기</b>가 보여요. 나가면 내가 고른 곳은 지워지고 일정·채팅은 남아요. 마지막 사람이 나가면 여행방이 통째로 지워져요. 왼쪽 위 <b>‹ 우리끼리</b>로 돌아와요</li>
             <li><b>🗺 지도</b>: 가고 싶은 곳 리스트 중 카카오맵에서 찾은 <b>796곳</b>이 핀으로 떠요. 가까운 핀은 숫자 묶음으로 보이고, 확대하면 풀려요</li>
             <li><b>📍 지역 ▾</b>, <b>🏷 종류 ▾</b>를 누르면 아래로 목록이 펼쳐져요. 줄마다 몇 곳인지 보여요</li><li>지역은 하나를 누르면 바로 바뀌어요. 종류는 처음 누른 것<b>만</b> 보이고, 더 누르면 함께 보이고, 다시 누르면 빠져요. <b>전체 종류</b>를 누르면 처음처럼 모두 보여요</li><li>출처(네이버·인스타)로 거르거나, 이름·메모로 찾을 수도 있어요</li>
             <li><b>겨울에 갈 수 있는 곳만</b>이 처음부터 켜져 있어요. 벚꽃·여름 한정처럼 12월 말~1월 초에 못 보는 곳은 숨겨요 (이름·메모로 짐작한 거라 틀릴 수 있어요)</li>
             <li>핀을 누르면 화면 아래에서 <b>장소 창</b>이 올라오고, 누른 핀은 보라 테두리로 크게 보여요. <b>⭐ 꼭 / 👍 좋음 / 💤 시간 나면</b> 중 하나를 고르고, 같은 버튼을 다시 누르면 취소돼요. ✕나 지도 빈 곳을 누르면 창이 닫혀요</li>
-            <li>고른 것은 <b>같은 그룹 사람 모두</b>에게 보여요. 카드 아래 <b>고른 사람</b>에서 누가 골랐는지 볼 수 있어요</li>
+            <li>고른 것은 <b>같은 여행방 사람 모두</b>에게 보여요. 카드 아래 <b>고른 사람</b>에서 누가 골랐는지 볼 수 있어요</li>
             <li>지역은 카카오 주소 기준이에요. PDF 지역과 달라서 고친 곳은 <b>점선 핀</b>으로 보이고, 카드에 PDF 지역이 적혀 있어요. 카카오맵에서 못 찾은 곳은 목록에서 뺐어요</li>
             <li><b>⭐ 고른 곳</b>: 내가 고른 곳 / 우리 모두가 고른 곳을 지역별로 봐요. 누르면 지도에서 그곳으로 가요</li>
             <li><b>📅 일정</b>: 맨 위 <b>내 여행 정보</b>에서 <b>여행에서 쓸 이름</b>(비우면 닉네임)과 <b>도착 · 떠나는 날짜와 시각</b>을 정해요. 사람마다 달라도 되고, 그 날짜 밖의 날에는 그 사람이 빠져요</li>
             <li>날마다 그날 제주에 있는 사람, 그날 밤 <b>숙소</b>, <b>고정 일정</b>(📌), 도착·떠남이 시간 순서로 보여요. 이름표에 줄이 그어진 사람은 그 일정에 안 가요</li>
             <li>숙소는 <b>체크인 날짜 · 몇 박</b>으로, 고정 일정은 <b>날짜 · 시간</b>으로 넣고 <b>함께하는 사람</b>을 골라요. "⛰ 한라산 일출", "🛬 공항 도착" 같은 버튼을 누르면 이름·시간·위치가 채워져요</li>
-            <li>숙소와 고정 일정은 <b>그룹 누구나</b> 추가하고 고칠 수 있어요. 누르면 고치기·지우기 창이 열려요. 장소를 고르면 🗺 지도에 🏠·📌 핀으로 보여요</li>
+            <li>숙소와 고정 일정은 <b>여행방 누구나</b> 추가하고 고칠 수 있어요. 누르면 고치기·지우기 창이 열려요. 장소를 고르면 🗺 지도에 🏠·📌 핀으로 보여요</li>
             <li>위쪽 <b>모두 / 내 일정만 / 사람 이름</b>으로 그 사람 일정만 볼 수 있어요. 고른 곳으로 동선을 자동으로 짜 주는 기능은 다음 단계에서 만들어요</li>
-            <li><b>💬 채팅</b>: 같은 그룹 사람끼리 쓰는 여행 단톡방이에요. 📍 버튼으로 장소를 카드로 보내고, 카드를 누르면 지도의 그 장소로 가요</li>
-            <li>누가 여행 날짜·숙소·일정을 바꾸면 채팅에 노란 안내 줄이 자동으로 남아요. 채팅은 🔔 알림을 보내지 않아요</li>
+            <li><b>💬 채팅</b>: 같은 여행방 사람끼리 쓰는 여행 단톡방이에요. 📍 버튼으로 장소를 카드로 보내고, 카드를 누르면 지도의 그 장소로 가요</li>
+            <li>누가 들어오거나 나가고, 여행 날짜·숙소·일정을 바꾸면 채팅에 노란 안내 줄이 자동으로 남아요. 채팅은 🔔 알림을 보내지 않아요</li>
           </ul>
         </GuideSection>
 
@@ -2204,7 +2229,7 @@ function UsageGuide({ onBack }) {
             <li><b>새 기능이 안 보여요</b>: 앱을 완전히 닫았다가 다시 열어 주세요</li>
             <li><b>아이폰에서 로그인이 풀려요</b>: 홈 화면 앱과 Safari는 로그인이 따로예요. 쓰는 쪽에서 로그인해 주세요</li>
             <li><b>가입 메일이 안 와요</b>: 메일 발송이 시간당 몇 통으로 제한돼 있어요. 스팸함을 보거나 조금 뒤에 다시 보내 주세요</li>
-            <li><b>휴대폰 알림이 안 와요</b>: 개인 설정에서 "알림 받는 중"인지 확인하고, 휴대폰 설정 → 알림에서 데일리미션(또는 브라우저)이 허용돼 있는지 봐 주세요. 아이폰은 홈 화면 앱에서만 돼요. 무효 처리는 알림이 없고, 앱을 열면 오늘 탭 위쪽에 보여요</li>
+            <li><b>휴대폰 알림이 안 와요</b>: 개인 설정에서 "알림 받는 중"인지 확인하고, 휴대폰 설정 → 알림에서 우리끼리(또는 브라우저)이 허용돼 있는지 봐 주세요. 아이폰은 홈 화면 앱에서만 돼요. 무효 처리는 알림이 없고, 앱을 열면 오늘 탭 위쪽에 보여요</li>
           </ul>
         </GuideSection>
       </section>
@@ -2259,7 +2284,7 @@ function PushSettings({ user }) {
         <p className="muted small">아이폰은 <b>홈 화면에 추가한 앱</b>에서만 알림을 받을 수 있어요 (iOS 16.4 이상). 아래 "앱으로 설치하기"를 따라 설치한 뒤, 홈 화면 앱에서 다시 켜 주세요.</p>
       )}
       {support === 'unsupported' && <p className="muted small">이 브라우저는 알림을 지원하지 않아요. 아이폰은 Safari, 갤럭시는 삼성 인터넷이나 크롬으로 설치해 주세요.</p>}
-      {support === 'denied' && <p className="muted small">알림이 차단되어 있어요. 휴대폰 <b>설정 → 알림</b>에서 데일리미션(또는 브라우저) 알림을 허용한 뒤 다시 열어 주세요.</p>}
+      {support === 'denied' && <p className="muted small">알림이 차단되어 있어요. 휴대폰 <b>설정 → 알림</b>에서 우리끼리(또는 브라우저) 알림을 허용한 뒤 다시 열어 주세요.</p>}
       {support === 'ok' && sub === undefined && <p className="muted small">확인 중…</p>}
       {support === 'ok' && sub === null && (
         <>
@@ -2611,7 +2636,7 @@ export default function App() {
   const [user, setUser] = useState(undefined);
   const [group, setGroup] = useState(null);
   const [recovering, setRecovering] = useState(false);
-  const [tripGroup, setTripGroup] = useState(null); // 🍊 제주 여행을 연 그룹
+  const [trip, setTrip] = useState(null); // 🍊 연 제주 여행방
 
   useEffect(() => {
     const refresh = () => api.currentUser().then(setUser).catch(() => setUser(null));
@@ -2635,8 +2660,8 @@ export default function App() {
   if (recovering) return <NewPassword onDone={() => setRecovering(false)} />;
   if (!user) return IS_MOCK ? <Login onLogin={setUser} /> : <RealLogin />;
   if (user.needsNickname) return <NicknameSetup user={user} onDone={setUser} onLogout={logout} />;
-  if (tripGroup) return <TripScreen user={user} group={tripGroup} onExit={() => setTripGroup(null)} />;
-  if (!group) return <GroupPicker user={user} onPick={setGroup} onTrip={setTripGroup} onLogout={logout} />;
+  if (trip) return <TripScreen user={user} trip={trip} onExit={() => setTrip(null)} />;
+  if (!group) return <GroupPicker user={user} onPick={setGroup} onTrip={setTrip} onLogout={logout} />;
   return (
     <GroupHome
       key={`${user.id}-${group.id}`}

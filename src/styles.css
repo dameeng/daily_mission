@@ -614,3 +614,6 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .trip-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .trip-row-main .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .center-text { text-align: center; }
+
+/* 로그인 화면 앱 아이콘 */
+.logo-img { width: 72px; height: 72px; border-radius: 18px; }

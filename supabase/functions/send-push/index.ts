@@ -1,4 +1,4 @@
-// 데일리미션 푸시 알림 보내기 (Supabase Edge Function)
+// 우리끼리(옛 이름 데일리미션) 푸시 알림 보내기 (Supabase Edge Function)
 //
 // GET  → 브라우저가 푸시 구독할 때 쓰는 공개 키를 돌려준다
 // POST → 아직 안 보낸 알림(notifications)을 가져가서 각 기기로 푸시를 보낸다
@@ -63,7 +63,7 @@ Deno.serve(async (req) => {
         await appServer!
           .subscribe({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } })
           .pushTextMessage(
-            JSON.stringify({ title: "데일리미션", body: r.body, tag: r.id, kind: r.kind, group: r.group_id }),
+            JSON.stringify({ title: "우리끼리", body: r.body, tag: r.id, kind: r.kind, group: r.group_id }),
             { ttl: 6 * 3600, urgency: webpush.Urgency.High },
           );
         sent++;
