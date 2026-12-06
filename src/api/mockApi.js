@@ -60,6 +60,18 @@ function tripSystem(db, tripId, userId, body) {
 }
 const nextMsgId = (db) => Math.max(0, ...(db.tripMessages || []).map((m) => m.id)) + 1;
 
+// 프로토타입 장소 검색용 예시 (실제 서비스는 카카오 검색)
+const MOCK_PLACES = [
+  { kakaoId: '11', name: '경복궁', cat: 'tour', category: '궁궐', address: '서울 종로구 사직로 161', lat: 37.5796, lng: 126.977 },
+  { kakaoId: '12', name: '해운대해수욕장', cat: 'nature', category: '해수욕장', address: '부산 해운대구 우동', lat: 35.1587, lng: 129.1604 },
+  { kakaoId: '13', name: '성심당 본점', cat: 'cafe', category: '제과,베이커리', address: '대전 중구 대종로480번길 15', lat: 36.3276, lng: 127.4273 },
+  { kakaoId: '14', name: '전주한옥마을', cat: 'tour', category: '관광명소', address: '전북 전주시 완산구 기린대로 99', lat: 35.8147, lng: 127.1526 },
+  { kakaoId: '15', name: '안목해변', cat: 'nature', category: '해수욕장', address: '강원 강릉시 견소동', lat: 37.7718, lng: 128.9476 },
+  { kakaoId: '16', name: '불국사', cat: 'tour', category: '절', address: '경북 경주시 불국로 385', lat: 35.7901, lng: 129.3321 },
+  { kakaoId: '17', name: '여수 낭만포차거리', cat: 'bar', category: '술집', address: '전남 여수시 하멜로 102', lat: 34.7397, lng: 127.7365 },
+  { kakaoId: '18', name: '해운대 암소갈비집', cat: 'food', category: '육류,고기', address: '부산 해운대구 중동2로10번길 32-10', lat: 35.1631, lng: 129.1636 },
+];
+
 function makeCode(db) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code;
@@ -498,15 +510,18 @@ export const api = {
       }));
     }, false),
 
-  createTrip: (userId, name) =>
+  createTrip: (userId, name, startDate, endDate) =>
     run((db) => {
       const n = name.trim();
       if (!n) throw new ApiError('여행방 이름을 입력해 주세요');
+      if (!startDate || !endDate) throw new ApiError('여행 날짜를 정해 주세요');
+      if (endDate < startDate) throw new ApiError('끝나는 날이 시작하는 날보다 빨라요');
+      if ((new Date(endDate) - new Date(startDate)) / 86400e3 > 30) throw new ApiError('여행은 31일까지 정할 수 있어요');
       const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
       let code;
       do code = Array.from({ length: 8 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
       while ((db.trips || []).some((t) => t.inviteCode === code));
-      const t = { id: uid(), name: n.slice(0, 30), inviteCode: code, ownerId: userId };
+      const t = { id: uid(), name: n.slice(0, 30), inviteCode: code, ownerId: userId, kind: 'free', startDate, endDate };
       db.trips = [...(db.trips || []), t];
       db.tripMembers = [...(db.tripMembers || []), { tripId: t.id, userId, name: null, arriveAt: null, leaveAt: null }];
       return t;
@@ -562,6 +577,44 @@ export const api = {
       tripSystem(db, tripId, userId, `${tripName(db, tripId, targetId)}님이 여행방에서 나갔어요`);
       db.tripPicks = db.tripPicks.filter((p) => !(p.tripId === tripId && p.userId === targetId));
       db.tripMembers = db.tripMembers.filter((m) => !(m.tripId === tripId && m.userId === targetId));
+    }),
+
+  /** 여행방에 직접 추가한 장소 (전국 여행방) */
+  tripPlaces: (tripId) => run((db) => (db.tripPlaces || []).filter((p) => p.tripId === tripId), false),
+
+  addTripPlace: (tripId, p) =>
+    run((db) => {
+      const name = p.name?.trim();
+      if (!name) throw new ApiError('장소 이름을 입력해 주세요');
+      const row = {
+        id: 'u' + uid().replace(/-/g, ''), tripId, name: name.slice(0, 60), cat: p.cat || 'tour', address: p.address || null,
+        lat: p.lat, lng: p.lng, kakaoId: p.kakaoId || null, detail: p.memo?.trim() || null, createdBy: db.session, custom: true,
+      };
+      db.tripPlaces = [...(db.tripPlaces || []), row];
+      return row;
+    }),
+
+  deleteTripPlace: (id) =>
+    run((db) => {
+      const p = (db.tripPlaces || []).find((x) => x.id === id);
+      if (!p) return;
+      db.tripPlaces = db.tripPlaces.filter((x) => x.id !== id);
+      db.tripPicks = db.tripPicks.filter((x) => !(x.tripId === p.tripId && x.placeId === id));
+      db.tripEvents = (db.tripEvents || []).map((e) => (e.tripId === p.tripId && e.placeId === id ? { ...e, placeId: null } : e));
+    }),
+
+  /** 프로토타입은 카카오 대신 몇 군데 예시 장소에서 찾는다 (없으면 지도 가운데 근처에 가짜 결과) */
+  searchKakao: (q, near) =>
+    wait(null).then(() => {
+      const s = q.trim();
+      if (!s) throw new ApiError('검색어를 넣어 주세요');
+      const hits = MOCK_PLACES.filter((p) => p.name.includes(s) || p.address.includes(s));
+      if (hits.length) return hits;
+      const c = near || { lat: 37.5665, lng: 126.978 };
+      return [1, 2, 3].map((i) => ({
+        kakaoId: String(9000 + i), name: `${s} ${['본점', '2호점', '역점'][i - 1]}`, cat: 'food', category: '음식점',
+        address: '프로토타입 예시 주소', lat: c.lat + i * 0.004, lng: c.lng + i * 0.004,
+      }));
     }),
 
   tripPicks: (tripId) =>
@@ -973,8 +1026,9 @@ export const api = {
       // 제주 여행방: 나·민지·준호가 들어간 방 하나, 그리고 실제 서비스처럼 미리 만들어 둔 고정 방(코드 JEJUDEMO, 서연만 있음)
       const nick = (n) => db.users.find((x) => x.nickname === n)?.id;
       const tm = (tripId, userId) => ({ tripId, userId, name: null, arriveAt: null, leaveAt: null });
-      const t1 = { id: uid(), name: '우리 제주 여행', inviteCode: makeCode(db) + 'JJ', ownerId: userId };
-      const t2 = { id: uid(), name: '🍊 제주 여행', inviteCode: 'JEJUDEMO', ownerId: nick('서연') };
+      const jeju = { kind: 'jeju', startDate: '2026-12-30', endDate: '2027-01-05' };
+      const t1 = { id: uid(), name: '우리 제주 여행', inviteCode: makeCode(db) + 'JJ', ownerId: userId, ...jeju };
+      const t2 = { id: uid(), name: '🍊 제주 여행', inviteCode: 'JEJUDEMO', ownerId: nick('서연'), ...jeju };
       db.trips = [...(db.trips || []).filter((t) => t.inviteCode !== 'JEJUDEMO'), t1, t2];
       db.tripMembers = [...(db.tripMembers || []), tm(t1.id, userId), tm(t1.id, nick('민지')), tm(t1.id, nick('준호')), tm(t2.id, nick('서연'))];
       return g;

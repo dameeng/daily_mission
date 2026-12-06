@@ -440,6 +440,7 @@ function GroupPicker({ user, onPick, onTrip, onLogout }) {
   const [groups, setGroups] = useState([]);
   const [trips, setTrips] = useState([]);
   const [kind, setKind] = useState('mission'); // 새로 만들 방 종류: mission(미션 그룹) | trip(🍊 여행방)
+  const [dates, setDates] = useState({ start: '', end: '' }); // 여행방 날짜
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const { busy, error, go } = useAsync();
@@ -451,7 +452,7 @@ function GroupPicker({ user, onPick, onTrip, onLogout }) {
 
   const create = () =>
     go(async () => {
-      if (kind === 'trip') onTrip(await api.createTrip(user.id, name));
+      if (kind === 'trip') onTrip(await api.createTrip(user.id, name, dates.start, dates.end));
       else onPick(await api.createGroup(user.id, name));
     });
 
@@ -489,7 +490,12 @@ function GroupPicker({ user, onPick, onTrip, onLogout }) {
           ))}
           {trips.map((t) => (
             <button key={t.id} className="row-btn" onClick={() => onTrip(t)}>
-              <span>{t.name.startsWith('🍊') ? '' : '🍊 '}{t.name} <span className="muted small">여행방 · 👥 {t.memberCount}명</span></span>
+              <span>
+                {t.kind === 'free' ? '🧳 ' : t.name.startsWith('🍊') ? '' : '🍊 '}{t.name}{' '}
+                <span className="muted small">
+                  여행방{t.startDate ? ` · ${Number(t.startDate.slice(5, 7))}/${Number(t.startDate.slice(8))}~${Number(t.endDate.slice(5, 7))}/${Number(t.endDate.slice(8))}` : ''} · 👥 {t.memberCount}명
+                </span>
+              </span>
               <span className="muted">›</span>
             </button>
           ))}
@@ -503,13 +509,19 @@ function GroupPicker({ user, onPick, onTrip, onLogout }) {
             ✅ 미션 그룹<small>매일 사진으로 인증</small>
           </button>
           <button className={kind === 'trip' ? 'on' : ''} onClick={() => setKind('trip')}>
-            🍊 여행방<small>제주 12/30 ~ 1/5</small>
+            🧳 여행방<small>우리나라 어디든</small>
           </button>
         </div>
         <input
-          placeholder={kind === 'trip' ? '예) 우리 제주 여행' : '예) 갓생 크루'}
+          placeholder={kind === 'trip' ? '예) 부산 먹방 여행' : '예) 갓생 크루'}
           value={name} onChange={(e) => setName(e.target.value)} maxLength={30}
         />
+        {kind === 'trip' && (
+          <div className="trip-dates">
+            <label>가는 날<input type="date" value={dates.start} onChange={(e) => setDates((d) => ({ start: e.target.value, end: d.end && d.end >= e.target.value ? d.end : e.target.value }))} /></label>
+            <label>오는 날<input type="date" value={dates.end} min={dates.start || undefined} onChange={(e) => setDates((d) => ({ ...d, end: e.target.value }))} /></label>
+          </div>
+        )}
         <button className="btn primary" disabled={busy} onClick={create}>
           {kind === 'trip' ? '여행방 만들기' : '미션 그룹 만들기'}
         </button>
@@ -2054,7 +2066,7 @@ function UsageGuide({ onBack }) {
           <ol>
             <li><b>회원가입</b>: 이메일과 비밀번호로 가입하고, 메일의 확인 링크를 눌러요 (노트북에서 눌러도 돼요)</li>
             <li><b>닉네임</b>: 친구들에게 보일 이름을 정해요</li>
-            <li><b>방 만들기</b>: 로그인하면 나오는 화면의 <b>새 방 만들기</b>에서 <b>✅ 미션 그룹</b>(매일 사진 인증)과 <b>🍊 여행방</b>(제주 여행) 중 하나를 골라 만들어요. 만든 사람이 <b>👑 방장</b>이에요</li>
+            <li><b>방 만들기</b>: 로그인하면 나오는 화면의 <b>새 방 만들기</b>에서 <b>✅ 미션 그룹</b>(매일 사진 인증)과 <b>🧳 여행방</b>(우리나라 어디든, 날짜 정하기) 중 하나를 골라 만들어요. 만든 사람이 <b>👑 방장</b>이에요</li>
             <li><b>참여</b>: 친구에게 받은 <b>초대코드</b>를 <b>초대코드로 참여</b> 칸에 넣어요. 미션 그룹 코드든 여행방 코드든 같은 칸에 넣으면 알아서 들어가요</li>
             <li><b>미션 정하기</b>: <b>🎯 내 미션</b> 탭에서 미션(최대 3개)과 인증 방식을 정해요</li>
             <li><b>앱 설치</b>: 설정 → 👤 개인 설정 → 앱으로 설치하기를 따라 하면 홈 화면에 아이콘이 생겨요</li>
@@ -2172,6 +2184,9 @@ function UsageGuide({ onBack }) {
         <GuideSection title="🍊 제주 여행">
           <ul>
             <li>제주 여행은 <b>여행방</b>에서 해요. 우리가 같이 쓰는 <b>🍊 제주 여행</b> 방은 미리 만들어 두었고, 받은 <b>초대코드</b>로 들어가요. 새 여행방을 만들 수도 있어요. 여행방은 <b>미션 그룹과 따로</b>라서 미션을 같이 안 하는 친구도 함께할 수 있어요</li>
+            <li><b>🧳 새 여행방</b>(우리나라 어디든): 만들 때 <b>가는 날 · 오는 날</b>을 정해요(최대 30일). 지도는 <b>우리나라 전체</b>로 열리고, 처음엔 장소가 비어 있어요</li>
+            <li>새 여행방에서 장소 넣기: 위 <b>검색</b> 칸에 이름을 넣고 <b>추가</b>를 누르거나(카카오 장소 검색), 지도를 <b>길게 누르면</b>(컴퓨터는 오른쪽 클릭) 그 자리에 이름·종류·메모를 적어 넣어요. 우리가 넣은 곳은 장소 창의 <b>장소 지우기</b>로 지워요(그 장소를 고른 것도 같이 지워지고, 일정에선 위치만 빠져요)</li>
+            <li>"⛰ 한라산 일출" 같은 자주 쓰는 일정 버튼과 지역·종류 필터는 <b>🍊 제주 방에만</b> 있어요</li>
             <li><b>⚙️ 설정</b> 탭(또는 오른쪽 위 <b>👥 N명</b>): <b>여행 초대코드</b>(복사 버튼), 함께 가는 사람과 여행 날짜, <b>여행방 나가기</b>가 있어요. <b>👑 방장</b>은 여행방 이름 바꾸기, 방장 넘기기, 내보내기를 할 수 있어요</li>
             <li>나가거나 내보내지면 그 사람이 고른 곳은 지워지고 일정·채팅은 남아요. 모두 나가도 여행방은 지워지지 않고, 방장이 없는 방에 처음 들어온 사람이 방장이 돼요. 왼쪽 위 <b>‹ 우리끼리</b>로 돌아와요</li>
             <li><b>🗺 지도</b>: 가고 싶은 곳 리스트 중 카카오맵에서 찾은 <b>796곳</b>이 핀으로 떠요. 가까운 핀은 숫자 묶음으로 보이고, 확대하면 풀려요</li>

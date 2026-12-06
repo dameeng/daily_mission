@@ -628,3 +628,13 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .kind-pick small { display: block; font-weight: 400; opacity: .7; margin-top: 2px; }
 .trip .topbar .link { white-space: nowrap; flex: none; }
 .trip .topbar h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 전국 여행방: 장소 검색 */
+.trip-search-row { display: flex; gap: 8px; }
+.trip-search-row input { flex: 1; min-width: 0; }
+.trip-results { display: flex; flex-direction: column; gap: 2px; max-height: 45vh; overflow-y: auto; }
+.trip-result { display: flex; align-items: center; gap: 8px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+.trip-result .trip-row-main { flex: 1; min-width: 0; }
+.trip-result .btn { white-space: nowrap; flex: none; }
+.trip-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.trip-dates label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }

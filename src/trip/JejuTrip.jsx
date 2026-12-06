@@ -10,7 +10,7 @@ import 'leaflet/dist/leaflet.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import { api } from '../api';
 import { season } from './season';
-import { CAT, TRIP_DATES, md, hm } from './common';
+import { CAT, TRIP_DATES, md, hm, setTripDates } from './common';
 import TripSchedule from './TripSchedule';
 import TripChat from './TripChat';
 import TripSettings from './TripSettings';
@@ -24,6 +24,10 @@ const LEVELS = [
 const LEVEL_SHORT = Object.fromEntries(LEVELS.map((l) => [l.id, l.short]));
 const SOURCE = { naver: '네이버', insta: '인스타', both: '네이버·인스타' };
 const JEJU_CENTER = [33.38, 126.55];
+// 새 여행방(전국): 우리나라 전체가 보이게
+const KOREA_CENTER = [36.2, 127.8];
+/** 주소 앞 두 마디를 지역으로 ('부산 해운대구 우동' → '부산 해운대구') */
+const regionOf = (address) => (address || '').split(' ').slice(0, 2).join(' ') || '지도에서 찍은 곳';
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -45,14 +49,14 @@ function pinIcon(p, level, selected) {
 }
 
 /** 장소 카드: 정보, 고르기 버튼, 고른 친구, 카카오맵 링크. sheet 면 화면 아래에서 올라오는 창으로 뜬다 */
-function PlaceCard({ place: p, myLevel, pickers, onPick, onClose, busy, sheet }) {
+function PlaceCard({ place: p, myLevel, pickers, onPick, onClose, busy, sheet, onDelete }) {
   const c = CAT[p.cat];
   return (
     <section className={`card stack trip-card ${sheet ? 'trip-sheet' : ''}`}>
       <div className="trip-card-head">
         <div>
           <h3>{p.name}</h3>
-          <div className="muted small">{p.region} · {c.icon} {c.label} · {SOURCE[p.source] || ''}</div>
+          <div className="muted small">{p.region} · {c.icon} {c.label}{p.custom ? '' : ` · ${SOURCE[p.source] || ''}`}</div>
         </div>
         <button className="link trip-close" aria-label="닫기" onClick={onClose}>✕</button>
       </div>
@@ -82,13 +86,14 @@ function PlaceCard({ place: p, myLevel, pickers, onPick, onClose, busy, sheet })
         {p.lat && (
           <a className="btn small" href={`https://map.kakao.com/link/to/${encodeURIComponent(p.name)},${p.lat},${p.lng}`} target="_blank" rel="noreferrer">길찾기 ↗</a>
         )}
+        {p.custom && onDelete && <button className="btn small danger" disabled={busy} onClick={onDelete}>장소 지우기</button>}
       </div>
     </section>
   );
 }
 
 /** Leaflet 지도: 보이는 장소를 핀으로, 가까운 핀은 숫자로 묶는다 */
-function TripMap({ places, levelOf, onSelect, selId, focus, visible, planPins }) {
+function TripMap({ places, levelOf, onSelect, selId, focus, visible, planPins, free, onLongPress, onCenter }) {
   const box = useRef(null);
   const map = useRef(null);
   const layer = useRef(null);
@@ -99,14 +104,16 @@ function TripMap({ places, levelOf, onSelect, selId, focus, visible, planPins })
   selRef.current = selId;
   const pickRef = useRef(onSelect);
   pickRef.current = onSelect;
+  const longRef = useRef(onLongPress);
+  longRef.current = onLongPress;
+  const centerRef = useRef(onCenter);
+  centerRef.current = onCenter;
 
   useEffect(() => {
-    // 제주 밖으로 너무 멀리 나가지 않게 범위와 최소 확대를 정한다
-    const m = L.map(box.current, {
-      minZoom: 9,
-      maxBounds: [[32.9, 125.7], [33.9, 127.4]],
-      maxBoundsViscosity: 0.8,
-    }).setView(JEJU_CENTER, 10);
+    // 제주 방은 제주 밖으로, 전국 방은 우리나라 밖으로 너무 멀리 나가지 않게 범위와 최소 확대를 정한다
+    const m = free
+      ? L.map(box.current, { minZoom: 6, maxBounds: [[32.0, 123.0], [39.5, 132.5]], maxBoundsViscosity: 0.8 }).setView(KOREA_CENTER, 7)
+      : L.map(box.current, { minZoom: 9, maxBounds: [[32.9, 125.7], [33.9, 127.4]], maxBoundsViscosity: 0.8 }).setView(JEJU_CENTER, 10);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap',
@@ -115,6 +122,10 @@ function TripMap({ places, levelOf, onSelect, selId, focus, visible, planPins })
     planLayer.current = L.layerGroup().addTo(m);
     // 지도 빈 곳을 누르면 열린 장소 창을 닫는다 (핀·숫자 묶음을 누를 때는 불리지 않는다)
     m.on('click', () => pickRef.current(null));
+    // 지도를 길게 누르면(컴퓨터는 오른쪽 클릭) 그 자리에 장소 추가 (전국 방)
+    m.on('contextmenu', (e) => longRef.current?.(e.latlng));
+    // 검색할 때 지금 보고 있는 곳 근처를 먼저 찾도록 지도 가운데를 알려 준다
+    m.on('moveend', () => centerRef.current?.(m.getCenter()));
     map.current = m;
     return () => m.remove();
   }, []);
@@ -186,7 +197,90 @@ function TripMap({ places, levelOf, onSelect, selId, focus, visible, planPins })
   return <div ref={box} className="trip-map" />;
 }
 
+/** 전국 방: 카카오 장소 검색으로 찾아서 추가 (검색은 Supabase 서버 함수가 대신 한다) */
+function PlaceSearch({ places, center, busy, onAdd, onOpen }) {
+  const [q, setQ] = useState('');
+  const [results, setResults] = useState(null);
+  const [searching, setSearching] = useState(false);
+  const [error, setError] = useState('');
+  const added = useMemo(() => new Map(places.filter((p) => p.kakaoId).map((p) => [p.kakaoId, p])), [places]);
+
+  const search = async (e) => {
+    e.preventDefault();
+    if (!q.trim()) return;
+    setSearching(true);
+    setError('');
+    try {
+      const c = center.current;
+      setResults(await api.searchKakao(q.trim(), c ? { lat: c.lat, lng: c.lng } : null));
+    } catch (err) {
+      setError(err.message);
+      setResults(null);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  return (
+    <section className="card stack">
+      <form className="trip-search-row" onSubmit={search}>
+        <input type="search" placeholder="가고 싶은 곳 검색 (예: 성심당, 해운대)" value={q} maxLength={50} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn primary small" disabled={searching}>{searching ? '찾는 중…' : '검색'}</button>
+      </form>
+      {error && <div className="error small">{error}</div>}
+      {results && results.length === 0 && <p className="muted small">검색 결과가 없어요. 지도를 길게 눌러 직접 추가할 수도 있어요.</p>}
+      {results && results.length > 0 && (
+        <div className="trip-results">
+          {results.map((r) => {
+            const mine = added.get(r.kakaoId);
+            return (
+              <div key={r.kakaoId} className="trip-result">
+                <span className="trip-row-main">
+                  <span>{CAT[r.cat].icon} {r.name}</span>
+                  <span className="muted small">{r.category ? `${r.category} · ` : ''}{r.address}</span>
+                </span>
+                {mine
+                  ? <button className="btn small" onClick={() => onOpen(mine)}>추가됨 ›</button>
+                  : <button className="btn small primary" disabled={busy} onClick={() => onAdd(r)}>추가</button>}
+              </div>
+            );
+          })}
+          <button className="link small" onClick={() => setResults(null)}>검색 결과 닫기</button>
+        </div>
+      )}
+      <div className="muted small">우리가 추가한 곳 <b>{places.length}곳</b></div>
+    </section>
+  );
+}
+
+/** 전국 방: 지도를 길게 누른 자리에 장소 추가 */
+function NewPlaceSheet({ at, busy, onClose, onAdd }) {
+  const [name, setName] = useState('');
+  const [cat, setCat] = useState('tour');
+  const [memo, setMemo] = useState('');
+  return (
+    <div className="modal-bg trip-modal" onClick={onClose}>
+      <div className="modal stack" onClick={(e) => e.stopPropagation()}>
+        <button className="modal-x" onClick={onClose} aria-label="닫기">×</button>
+        <h3>📍 이 자리에 장소 추가</h3>
+        <p className="muted small">위도 {at.lat.toFixed(4)}, 경도 {at.lng.toFixed(4)}</p>
+        <input autoFocus placeholder="장소 이름 (예: 할머니 국숫집)" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+        <div className="trip-chips">
+          {Object.entries(CAT).map(([k, c]) => (
+            <button key={k} className={`chip ${cat === k ? 'on' : ''}`} onClick={() => setCat(k)}>{c.icon} {c.label}</button>
+          ))}
+        </div>
+        <input placeholder="메모 (선택)" value={memo} maxLength={200} onChange={(e) => setMemo(e.target.value)} />
+        <button className="btn primary" disabled={busy || !name.trim()} onClick={() => onAdd({ name, cat, memo })}>추가하기</button>
+      </div>
+    </div>
+  );
+}
+
 export default function JejuTrip({ user, trip, onExit, renderGuide }) {
+  // 🍊 제주 고정 방(jeju): 제주 796곳 목록 / 새로 만든 방(free): 전국 지도 + 직접 추가한 장소
+  const free = (trip.kind || 'jeju') === 'free';
+  setTripDates(trip); // 일정 탭·위쪽 날짜를 이 방 날짜로
   const [places, setPlaces] = useState(null);
   const [picks, setPicks] = useState([]);
   const [tab, setTab] = useState('map');
@@ -199,11 +293,57 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
   const [f, setF] = useState({ region: 'all', cats: [], source: 'all', winterOnly: true, mineOnly: false, q: '' });
   const [drop, setDrop] = useState(null); // 펼친 목록: 'region' | 'cat' | null
 
-  useEffect(() => {
-    import('../data/jeju_places.json')
-      .then((m) => setPlaces(m.default.map((p) => ({ ...p, season: season(p) }))))
-      .catch(() => setError('장소 목록을 불러오지 못했어요'));
-  }, []);
+  // 장소: 제주 방은 앱 파일의 목록, 전국 방은 이 방 사람들이 직접 추가한 곳
+  const loadPlaces = useCallback(async () => {
+    try {
+      if (free) {
+        const xs = await api.tripPlaces(trip.id);
+        setPlaces(xs.map((p) => ({ ...p, region: regionOf(p.address) })));
+        return xs;
+      }
+      const m = await import('../data/jeju_places.json');
+      setPlaces(m.default.map((p) => ({ ...p, season: season(p) })));
+    } catch (e) {
+      setError(e.message || '장소 목록을 불러오지 못했어요');
+      setPlaces((x) => x || []);
+    }
+  }, [free, trip.id]);
+  useEffect(() => { loadPlaces(); }, [loadPlaces]);
+
+  // 전국 방: 검색해서 추가 / 지도를 길게 눌러 추가 / 지우기
+  const center = useRef(null); // 지금 보고 있는 지도 가운데 (검색할 때 근처 먼저)
+  const onCenter = useCallback((c) => { center.current = c; }, []);
+  const [newAt, setNewAt] = useState(null); // 길게 누른 자리 { lat, lng }
+  const addPlace = async (p) => {
+    setBusy(true);
+    setError('');
+    try {
+      const added = await api.addTripPlace(trip.id, p);
+      await loadPlaces();
+      setNewAt(null);
+      setSelId(added.id);
+      setTab('map');
+      setFocus({ lat: added.lat, lng: added.lng, t: Date.now() });
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const deletePlace = async (p) => {
+    if (!window.confirm(`'${p.name}'을(를) 지울까요?\n모두가 고른 표시도 함께 지워지고, 일정은 남아요.`)) return;
+    setBusy(true);
+    try {
+      await api.deleteTripPlace(p.id);
+      setSelId(null);
+      await Promise.all([loadPlaces(), loadPicks()]);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const onLongPress = useCallback((ll) => { if (free) setNewAt({ lat: ll.lat, lng: ll.lng }); }, [free]);
 
   const loadPicks = useCallback(() => api.tripPicks(trip.id).then(setPicks).catch((e) => setError(e.message)), [trip.id]);
   useEffect(() => { loadPicks(); }, [loadPicks]);
@@ -318,9 +458,12 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
       pickers={pickMap.get(selected.id) || []}
       onPick={(lv) => pick(selected.id, lv)}
       onClose={() => setSelId(null)}
+      onDelete={() => deletePlace(selected)}
       busy={busy}
     />
   );
+  // 고른 곳 탭의 지역 묶음: 제주는 정해진 지역 순서, 전국 방은 장소 주소의 지역
+  const regions = useMemo(() => (free ? [...new Set((places || []).map((p) => p.region))].sort() : REGIONS), [free, places]);
 
   // 내 목록: 나(또는 우리 모두)가 고른 곳을 지역별로
   const listed = useMemo(() => {
@@ -342,6 +485,13 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
 
       {places && (
         <div style={{ display: tab === 'map' ? 'contents' : 'none' }}>
+          {free && (
+            <PlaceSearch
+              places={places} center={center} busy={busy} onAdd={addPlace}
+              onOpen={(p) => { setSelId(p.id); setFocus({ lat: p.lat, lng: p.lng, t: Date.now() }); }}
+            />
+          )}
+          {!free && (
           <section className="card stack trip-filters">
             <input type="search" placeholder="장소 이름이나 메모로 찾기 (예: 노을, 흑돼지)" value={f.q} onChange={(e) => setFilter({ q: e.target.value })} />
             {/* 지역 · 종류: 누르면 아래로 목록이 펼쳐진다 */}
@@ -389,9 +539,17 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
             </div>
             <div className="muted small">지도에 <b>{visible.length}곳</b></div>
           </section>
+          )}
 
-          <TripMap places={visible} levelOf={levelOf} onSelect={onSelect} selId={selId} focus={focus} visible={tab === 'map'} planPins={planPins} />
-          <p className="muted small center-text">핀을 누르면 장소 정보와 고르기 버튼이 아래에서 올라와요. 숫자 동그라미를 누르면 확대돼요.</p>
+          <TripMap
+            places={visible} levelOf={levelOf} onSelect={onSelect} selId={selId} focus={focus} visible={tab === 'map'} planPins={planPins}
+            free={free} onLongPress={onLongPress} onCenter={onCenter}
+          />
+          <p className="muted small center-text">
+            {free
+              ? '지도를 길게 누르면(컴퓨터는 오른쪽 클릭) 그 자리에 장소를 추가해요. 핀을 누르면 고르기 버튼이 올라와요.'
+              : '핀을 누르면 장소 정보와 고르기 버튼이 아래에서 올라와요. 숫자 동그라미를 누르면 확대돼요.'}
+          </p>
           {tab === 'map' && card}
         </div>
       )}
@@ -411,7 +569,7 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
             {listed.length === 0 && <p className="muted small">아직 고른 곳이 없어요. 🗺 지도에서 핀을 누르고 ⭐ 꼭 / 👍 좋음 / 💤 시간 나면 을 골라 보세요.</p>}
           </section>
           {card}
-          {REGIONS.map((r) => {
+          {regions.map((r) => {
             const items = listed.filter((p) => p.region === r);
             if (!items.length) return null;
             return (
@@ -447,6 +605,10 @@ export default function JejuTrip({ user, trip, onExit, renderGuide }) {
 
       {places && tab === 'chat' && (
         <TripChat user={user} tripId={trip.id} nameOf={nameOf} places={places} onOpenPlace={openPlace} />
+      )}
+
+      {newAt && (
+        <NewPlaceSheet at={newAt} busy={busy} onClose={() => setNewAt(null)} onAdd={(p) => addPlace({ ...p, ...newAt })} />
       )}
 
       {tab === 'settings' && (

@@ -32,7 +32,14 @@ const toTripEvent = (r) => ({
   id: r.id, kind: r.kind, title: r.title, startAt: r.start_at.slice(0, 16), endAt: r.end_at.slice(0, 16),
   placeId: r.place_id, lat: r.lat, lng: r.lng, people: r.people || [], dayLoad: r.day_load, memo: r.memo, createdBy: r.created_by,
 });
-const toTrip = (t) => ({ id: t.id, name: t.name, inviteCode: t.invite_code, ownerId: t.owner_id });
+const toTrip = (t) => ({
+  id: t.id, name: t.name, inviteCode: t.invite_code, ownerId: t.owner_id,
+  kind: t.kind || 'jeju', startDate: t.start_date, endDate: t.end_date,
+});
+const toTripPlace = (p) => ({
+  id: p.id, name: p.name, cat: p.cat, address: p.address, lat: p.lat, lng: p.lng, kakaoId: p.kakao_id,
+  detail: p.memo, createdBy: p.created_by, custom: true,
+});
 const toTripMessage = (r) => ({ id: r.id, userId: r.user_id, kind: r.kind, body: r.body, placeId: r.place_id, createdAt: r.created_at });
 
 async function myId() {
@@ -447,10 +454,45 @@ export const api = {
     return rows.map((t) => ({ ...toTrip(t), memberCount: t.trip_members?.[0]?.count ?? 0 }));
   },
 
-  createTrip: async (_userId, name) => {
+  /** 새 여행방 (전국 지도, 날짜는 'YYYY-MM-DD') */
+  createTrip: async (_userId, name, startDate, endDate) => {
     const n = name.trim();
     if (!n) throw new ApiError('여행방 이름을 입력해 주세요');
-    return toTrip(check(await supabase.rpc('create_trip', { p_name: n.slice(0, 30) })));
+    if (!startDate || !endDate) throw new ApiError('여행 날짜를 정해 주세요');
+    return toTrip(check(await supabase.rpc('create_trip', { p_name: n.slice(0, 30), p_start: startDate, p_end: endDate })));
+  },
+
+  /** 여행방에 직접 추가한 장소 (전국 여행방) */
+  tripPlaces: async (tripId) => {
+    const rows = check(await supabase.from('trip_places').select('*').eq('trip_id', tripId).order('created_at'));
+    return rows.map(toTripPlace);
+  },
+
+  addTripPlace: async (tripId, p) => {
+    const name = p.name?.trim();
+    if (!name) throw new ApiError('장소 이름을 입력해 주세요');
+    const row = check(
+      await supabase.from('trip_places').insert({
+        trip_id: tripId, name: name.slice(0, 60), cat: p.cat || 'tour', address: p.address?.slice(0, 200) || null,
+        lat: p.lat, lng: p.lng, kakao_id: p.kakaoId || null, memo: p.memo?.trim().slice(0, 200) || null,
+      }).select().single()
+    );
+    return toTripPlace(row);
+  },
+
+  deleteTripPlace: async (id) => {
+    check(await supabase.from('trip_places').delete().eq('id', id));
+  },
+
+  /** 카카오 장소 검색 (Supabase 서버 함수 place-search 가 대신 검색해서 키가 앱에 없다) */
+  searchKakao: async (q, near) => {
+    const { data, error } = await supabase.functions.invoke('place-search', { body: { q, lat: near?.lat, lng: near?.lng } });
+    if (error) {
+      let msg = '장소 검색이 잠시 안 돼요';
+      try { msg = (await error.context.json()).error || msg; } catch { /* 응답이 JSON 이 아님 */ }
+      throw new ApiError(msg);
+    }
+    return data.places || [];
   },
 
   joinTrip: async (_userId, code) => {

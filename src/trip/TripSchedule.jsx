@@ -1,11 +1,12 @@
 // =====================================================================
-// 📅 일정 탭: 날짜별로 누가 제주에 있는지, 숙소, 고정 일정(누가 가는지)을 보여 주고 고친다.
+// 📅 일정 탭: 날짜별로 누가 여행에 있는지, 숙소, 고정 일정(누가 가는지)을 보여 주고 고친다.
 // 사람마다 여행 이름 · 도착 · 떠나는 시각이 다를 수 있다.
 // =====================================================================
 import { useMemo, useState } from 'react';
 import { CAT, DAY_LOAD, FIRST, LAST, PRESETS, TRIP_DAYS, dayLabel, hm, md, presentOn, searchPlaces } from './common';
 
-const LAST_DAY = TRIP_DAYS[TRIP_DAYS.length - 1];
+// 마지막 날(떠나는 날). 여행방마다 날짜가 달라서 그때그때 계산한다
+const lastDay = () => TRIP_DAYS[TRIP_DAYS.length - 1];
 
 /** 아래에서 올라오는 편집 창 */
 function Sheet({ title, onClose, children }) {
@@ -200,7 +201,7 @@ function EventEditor({ initial, places, members, nameOf, infoOf, onSave, onDelet
 
   return (
     <Sheet title={`${isStay ? '숙소' : '고정 일정'} ${initial.id ? '고치기' : '추가'}`} onClose={onClose}>
-      {!isStay && !initial.id && (
+      {!isStay && !initial.id && PRESETS.length > 0 && (
         <div className="trip-field">
           <span>자주 쓰는 일정</span>
           <div className="trip-chips">
@@ -210,7 +211,7 @@ function EventEditor({ initial, places, members, nameOf, infoOf, onSave, onDelet
       )}
       <label className="trip-field">
         <span>이름</span>
-        <input value={title} maxLength={40} placeholder={isStay ? '예: 애월 바다펜션' : '예: 한라산 성판악 일출 산행'} onChange={(e) => { setTitle(e.target.value); setError(''); }} />
+        <input value={title} maxLength={40} placeholder={isStay ? '예: 바닷가 펜션' : '예: 일출 보러 가기'} onChange={(e) => { setTitle(e.target.value); setError(''); }} />
       </label>
       <div className="trip-field">
         <span>장소 (선택)</span>
@@ -323,11 +324,11 @@ export default function TripSchedule({ user, members, nameOf, infos, events, pla
         if (who !== 'all' && !here.includes(who)) {
           return (
             <section key={day} className="card trip-day off">
-              <b>{dayLabel(day)}</b> <span className="muted small">{nameOf(who)}님은 이날 제주에 없어요</span>
+              <b>{dayLabel(day)}</b> <span className="muted small">{nameOf(who)}님은 이날 여행에 없어요</span>
             </section>
           );
         }
-        const nightStays = day === LAST_DAY ? [] : stays.filter((s) => s.startAt.slice(0, 10) <= day && day < s.endAt.slice(0, 10));
+        const nightStays = day === lastDay() ? [] : stays.filter((s) => s.startAt.slice(0, 10) <= day && day < s.endAt.slice(0, 10));
         const dayFixed = fixed.filter((e) => e.startAt.slice(0, 10) === day);
         // 도착·떠남은 사람별 여행 정보에서 자동으로 보여 준다
         const moves = members.flatMap((m) => {
@@ -359,7 +360,7 @@ export default function TripSchedule({ user, members, nameOf, infos, events, pla
               <span className="muted small">{here.length}명</span>
             </div>
             <People ids={here} members={members} nameOf={nameOf} />
-            {day !== LAST_DAY && (
+            {day !== lastDay() && (
               nightStays.filter(shows).length ? nightStays.filter(shows).map((s) => (
                 <button key={s.id} className="trip-event stay" onClick={() => edit(s)}>
                   <span className="trip-event-title">🛏 {s.title} <span className="muted small">{md(s.startAt)} ~ {md(s.endAt)}</span></span>
@@ -375,7 +376,7 @@ export default function TripSchedule({ user, members, nameOf, infos, events, pla
             {load && <div className="muted small">그날 남은 시간: {DAY_LOAD[load]}</div>}
             <div className="trip-day-add">
               <button className="link small" onClick={() => setEditing({ type: 'event', ev: newEvent('fixed', day) })}>+ 고정 일정</button>
-              {day !== LAST_DAY && nightStays.length > 0 && (
+              {day !== lastDay() && nightStays.length > 0 && (
                 <button className="link small" onClick={() => setEditing({ type: 'event', ev: newEvent('stay', day) })}>+ 숙소 따로</button>
               )}
               {dayFixed.some((e) => e.lat) && (
