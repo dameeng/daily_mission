@@ -10,6 +10,7 @@ import {
 import { enrichMember, missionStart, missionEnd } from './lib/day';
 import { getTheme, setTheme } from './lib/theme';
 import { compressImage } from './lib/image';
+import { DEFAULT_PREFS, currentSubscription, disablePush, enablePush, pushSupport } from './lib/push';
 
 // ---------------------------------------------------------------------
 // 공통
@@ -2094,8 +2095,22 @@ function UsageGuide({ onBack }) {
             <li>댓글은 <b>200자</b>까지, 수정은 안 되고 지우고 다시 쓸 수 있어요</li>
             <li>내가 쓴 댓글, 그리고 <b>내 사진에 달린 댓글</b>은 ✕로 지울 수 있어요</li>
             <li>사진 옆 <b>💬 2 ❤️ 1</b>은 댓글 수와 응원 수예요</li>
-            <li>내 사진에 새 댓글이 달리면 <b>🏠 오늘</b> 탭 위쪽에 <b>"💬 내 사진에 새 댓글"</b>이 떠요 (휴대폰 알림은 오지 않아요)</li>
+            <li>내 사진에 새 댓글이 달리면 <b>🔔 알림</b>이 오고, <b>🏠 오늘</b> 탭 위쪽에도 <b>"💬 내 사진에 새 댓글"</b>이 떠요</li>
             <li>같은 그룹 사람만 보고 쓸 수 있어요</li>
+          </ul>
+        </GuideSection>
+
+        <GuideSection title="🔔 알림">
+          <ul>
+            <li>이럴 때 알림이 와요: <b>🏃 친구가 미션을 시작</b>했을 때 (시작·끝 2장), <b>✅ 친구가 미션 인증을 완료</b>했을 때, <b>💬 내 사진에 댓글</b>이 달렸을 때</li>
+            <li><b>앱 안 알림</b>: 화면 오른쪽 위 <b>🔔</b>에 안 읽은 개수가 빨갛게 떠요. 누르면 목록이 열리고 읽음 처리돼요. 앱을 켜 둔 동안 새 알림은 위쪽에 잠깐 띠로 보여요</li>
+            <li><b>휴대폰 알림</b>: 설정 → 👤 개인 설정 → <b>🔔 휴대폰 알림</b>에서 <b>이 휴대폰에서 알림 켜기</b>를 누르고 허용해요. 앱이 꺼져 있어도 잠금화면에 와요</li>
+            <li>받을 알림 종류(시작 / 완료 / 댓글)는 같은 곳에서 하나씩 켜고 끌 수 있어요</li>
+            <li><b>아이폰</b>은 <b>홈 화면에 추가한 앱</b>에서만 (iOS 16.4 이상), 갤럭시는 크롬·삼성 인터넷이나 설치한 앱에서 켤 수 있어요</li>
+            <li>기기마다 따로 켜야 하고, 앱을 지웠다 다시 설치하면 다시 켜야 해요</li>
+            <li>배터리 절약·방해 금지 모드에서는 늦게 오거나 소리 없이 올 수 있어요. 30분 넘게 밀린 알림은 휴대폰으로 보내지 않고 앱 안 목록에만 남아요</li>
+            <li>여러 장 인증은 완료 기준 장수를 처음 채웠을 때 한 번만 알려요. 메모를 고칠 때는 알림이 가지 않아요</li>
+            <li>앱 안 알림은 <b>30일</b> 동안 보관돼요</li>
           </ul>
         </GuideSection>
 
@@ -2123,7 +2138,7 @@ function UsageGuide({ onBack }) {
 
         <GuideSection title="⚙️ 설정 · 계정">
           <ul>
-            <li><b>👤 개인 설정</b>: 화면 모드(라이트 / 다크 / 휴대폰 설정 따라가기), 앱 설치 방법(아이폰·갤럭시), 로그아웃, 회원 탈퇴</li>
+            <li><b>👤 개인 설정</b>: 🔔 휴대폰 알림 켜기·끄기, 화면 모드(라이트 / 다크 / 휴대폰 설정 따라가기), 앱 설치 방법(아이폰·갤럭시), 로그아웃, 회원 탈퇴</li>
             <li><b>그룹 나가기</b>: 그 그룹의 내 미션과 기록이 지워져요</li>
             <li><b>회원 탈퇴</b>: 모든 그룹에서 나가고, 미션·기록·사진이 모두 지워져요 (되돌릴 수 없어요)</li>
             <li>비밀번호를 잊었으면 로그인 화면의 <b>비밀번호를 잊었어요</b>를 눌러요</li>
@@ -2137,7 +2152,7 @@ function UsageGuide({ onBack }) {
             <li><b>새 기능이 안 보여요</b>: 앱을 완전히 닫았다가 다시 열어 주세요</li>
             <li><b>아이폰에서 로그인이 풀려요</b>: 홈 화면 앱과 Safari는 로그인이 따로예요. 쓰는 쪽에서 로그인해 주세요</li>
             <li><b>가입 메일이 안 와요</b>: 메일 발송이 시간당 몇 통으로 제한돼 있어요. 스팸함을 보거나 조금 뒤에 다시 보내 주세요</li>
-            <li><b>휴대폰 알림은 안 와요?</b> 아직은 없어요. 새 댓글·무효 처리는 앱을 열면 오늘 탭 위쪽에 보여요</li>
+            <li><b>휴대폰 알림이 안 와요</b>: 개인 설정에서 "알림 받는 중"인지 확인하고, 휴대폰 설정 → 알림에서 데일리미션(또는 브라우저)이 허용돼 있는지 봐 주세요. 아이폰은 홈 화면 앱에서만 돼요. 무효 처리는 알림이 없고, 앱을 열면 오늘 탭 위쪽에 보여요</li>
           </ul>
         </GuideSection>
       </section>
@@ -2146,9 +2161,76 @@ function UsageGuide({ onBack }) {
 }
 
 // ---------------------------------------------------------------------
-// 개인 설정: 화면 모드, 앱 설치, 계정
+// 개인 설정: 알림, 화면 모드, 앱 설치, 계정
 // ---------------------------------------------------------------------
 const THEME_LABEL = { system: '📱 휴대폰 설정 따라가기', light: '☀️ 라이트', dark: '🌙 다크' };
+
+const PUSH_KINDS = [
+  { id: 'start', label: '🏃 친구가 미션을 시작했을 때' },
+  { id: 'done', label: '✅ 친구가 인증을 완료했을 때' },
+  { id: 'comment', label: '💬 내 사진에 댓글이 달렸을 때' },
+];
+
+/** 개인 설정 → 휴대폰 알림 켜기·끄기, 종류별 스위치 */
+function PushSettings({ user }) {
+  const support = pushSupport();
+  const [sub, setSub] = useState(undefined); // undefined: 확인 중, null: 꺼짐
+  const [prefs, setPrefs] = useState(DEFAULT_PREFS);
+  const { busy, error, go } = useAsync();
+
+  useEffect(() => {
+    if (support !== 'ok') { setSub(null); return; }
+    currentSubscription()
+      .then(async (s) => {
+        const saved = s && (await api.pushPrefs(user.id, s.endpoint));
+        // 이 기기가 구독돼 있어도 서버에 없으면(다른 계정이 쓰던 기기 등) 꺼진 것으로 본다
+        setSub(saved ? s : null);
+        if (saved) setPrefs(saved);
+      })
+      .catch(() => setSub(null));
+  }, [support, user.id]);
+
+  const turnOn = () => go(async () => { setSub(await enablePush(user.id, prefs)); });
+  const turnOff = () => go(async () => { await disablePush(user.id); setSub(null); });
+  const toggle = (k) =>
+    go(async () => {
+      const next = { ...prefs, [k]: !prefs[k] };
+      await api.savePushSubscription(user.id, sub.toJSON(), next);
+      setPrefs(next);
+    });
+
+  return (
+    <section className="card stack">
+      <h3>🔔 휴대폰 알림</h3>
+      {support === 'mock' && <p className="muted small">프로토타입에서는 휴대폰 알림을 보낼 수 없어요. 앱 안 🔔 알림 목록은 볼 수 있어요.</p>}
+      {support === 'ios-browser' && (
+        <p className="muted small">아이폰은 <b>홈 화면에 추가한 앱</b>에서만 알림을 받을 수 있어요 (iOS 16.4 이상). 아래 "앱으로 설치하기"를 따라 설치한 뒤, 홈 화면 앱에서 다시 켜 주세요.</p>
+      )}
+      {support === 'unsupported' && <p className="muted small">이 브라우저는 알림을 지원하지 않아요. 아이폰은 Safari, 갤럭시는 삼성 인터넷이나 크롬으로 설치해 주세요.</p>}
+      {support === 'denied' && <p className="muted small">알림이 차단되어 있어요. 휴대폰 <b>설정 → 알림</b>에서 데일리미션(또는 브라우저) 알림을 허용한 뒤 다시 열어 주세요.</p>}
+      {support === 'ok' && sub === undefined && <p className="muted small">확인 중…</p>}
+      {support === 'ok' && sub === null && (
+        <>
+          <p className="muted small">앱이 꺼져 있어도 친구 소식을 알려 드려요. 기기마다 한 번씩 켜야 해요.</p>
+          <button className="btn primary" disabled={busy} onClick={turnOn}>{busy ? '켜는 중…' : '이 휴대폰에서 알림 켜기'}</button>
+        </>
+      )}
+      {support === 'ok' && sub && (
+        <>
+          <p className="muted small">✅ 이 휴대폰으로 알림을 받고 있어요. 받을 알림을 고르세요.</p>
+          {PUSH_KINDS.map((k) => (
+            <label key={k.id} className="check-line">
+              <input type="checkbox" checked={prefs[k.id]} disabled={busy} onChange={() => toggle(k.id)} />
+              <span>{k.label}</span>
+            </label>
+          ))}
+          <button className="link small" disabled={busy} onClick={turnOff}>이 휴대폰 알림 끄기</button>
+        </>
+      )}
+      {error && <div className="error">{error}</div>}
+    </section>
+  );
+}
 
 function PersonalSettings({ user, onBack, onLogout, onDeleted }) {
   const [theme, setThemeState] = useState(getTheme());
@@ -2181,6 +2263,8 @@ function PersonalSettings({ user, onBack, onLogout, onDeleted }) {
           ))}
         </div>
       </section>
+
+      <PushSettings user={user} />
 
       <InstallGuide />
 
@@ -2245,7 +2329,7 @@ function SettingsTab({ user, group, board, reload, onGroupChange, onLeaveGroup, 
   return (
     <>
       <button className="row-btn card personal-link" onClick={() => setView('personal')}>
-        <span>👤 개인 설정 <span className="muted small">화면 모드 · 앱 설치 · 계정</span></span>
+        <span>👤 개인 설정 <span className="muted small">알림 · 화면 모드 · 앱 설치 · 계정</span></span>
         <span className="muted">›</span>
       </button>
       <button className="row-btn card personal-link" onClick={() => setView('guide')}>
@@ -2324,7 +2408,74 @@ const TABS = [
   { id: 'settings', label: '설정', icon: '⚙️' },
 ];
 
+const NOTE_ICON = { start: '🏃', done: '✅', comment: '💬' };
+const NOTE_POLL_MS = 30e3; // 앱을 켜 둔 동안 30초마다 새 알림 확인
+
+/** 이 그룹의 내 알림: 목록, 안 읽은 수, 켜 둔 동안 새로 온 알림(띠로 잠깐 보여줌) */
+function useNotifications(user, group) {
+  const [notes, setNotes] = useState([]);
+  const [toast, setToast] = useState(null);
+  const seen = useMemo(() => ({ ids: null }), [group.id]);
+
+  const load = useCallback(async () => {
+    const list = await api.notifications(user.id, group.id).catch(() => null);
+    if (!list) return;
+    if (seen.ids) {
+      const fresh = list.filter((n) => !n.read && !seen.ids.has(n.id));
+      if (fresh.length) setToast(fresh[0]);
+    }
+    seen.ids = new Set(list.map((n) => n.id)); // 처음 불러온 알림은 띠로 보여주지 않는다
+    setNotes(list);
+  }, [user.id, group.id, seen]);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load(); }, NOTE_POLL_MS);
+    window.addEventListener('focus', load);
+    return () => { clearInterval(t); window.removeEventListener('focus', load); };
+  }, [load]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const markRead = async () => {
+    if (!notes.some((n) => !n.read)) return;
+    await api.markNotificationsRead(user.id, group.id).catch(() => {});
+    setNotes((xs) => xs.map((n) => ({ ...n, read: true })));
+  };
+
+  return { notes, unread: notes.filter((n) => !n.read).length, toast, clearToast: () => setToast(null), load, markRead };
+}
+
+function NotificationList({ notes: current, onClose }) {
+  const [notes] = useState(current); // 연 순간의 목록을 보여준다 (안 읽은 알림 강조가 바로 사라지지 않게)
+  return (
+    <Modal onClose={onClose}>
+      <h3>🔔 알림</h3>
+      {notes.length === 0 && <p className="muted small">아직 알림이 없어요. 친구가 미션을 시작하거나 인증하면, 또 내 사진에 댓글이 달리면 여기에 보여요.</p>}
+      <div className="note-list">
+        {notes.map((n) => (
+          <div key={n.id} className={`note-item ${n.read ? '' : 'unread'}`}>
+            <span className="note-icon">{NOTE_ICON[n.kind] || '🔔'}</span>
+            <div className="note-text">
+              <div>{n.body}</div>
+              <div className="muted small">{relTime(n.createdAt)}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="muted small">알림은 30일 동안 보관돼요. 휴대폰 알림은 설정 → 개인 설정에서 켤 수 있어요.</p>
+    </Modal>
+  );
+}
+
 function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onLogout, onDeleted }) {
+  const notif = useNotifications(user, group);
+  const [showNotes, setShowNotes] = useState(false);
+  const openNotes = () => { setShowNotes(true); notif.clearToast(); notif.markRead(); };
   const [tab, setTab] = useState('today');
   const [board, setBoard] = useState(null);
   const reload = useCallback(async () => {
@@ -2356,8 +2507,21 @@ function GroupHome({ user, group, onGroupChange, onLeaveGroup, onSwitchUser, onL
     <div className="page with-tabs">
       <header className="topbar">
         <h2>{group.name}</h2>
-        <span className="muted small">{user.nickname}</span>
+        <div className="topbar-right">
+          <span className="muted small">{user.nickname}</span>
+          <button className="bell" aria-label={`알림 ${notif.unread}개`} onClick={openNotes}>
+            🔔{notif.unread > 0 && <span className="bell-count">{notif.unread > 9 ? '9+' : notif.unread}</span>}
+          </button>
+        </div>
       </header>
+
+      {notif.toast && (
+        <button className="note-toast" onClick={openNotes}>
+          <span>{NOTE_ICON[notif.toast.kind] || '🔔'}</span>
+          <span>{notif.toast.body}</span>
+        </button>
+      )}
+      {showNotes && <NotificationList notes={notif.notes} onClose={() => setShowNotes(false)} />}
 
       {tab === 'today' && <TodayTab user={user} group={group} board={board} reload={reload} goMission={() => setTab('mission')} />}
       {tab === 'records' && <RecordsTab user={user} group={group} board={board} reload={reload} />}

@@ -32,6 +32,8 @@ export default defineConfig(({ command, isPreview }) => ({
         // 앱 화면 파일만 저장해 빠르게 열고, Supabase 데이터와 사진은 항상 새로 받는다
         globPatterns: ['**/*.{js,css,html,png}'],
         navigateFallback: 'index.html',
+        // 휴대폰 푸시 알림 받기 (public/push-sw.js)
+        importScripts: ['push-sw.js'],
       },
     }),
   ],

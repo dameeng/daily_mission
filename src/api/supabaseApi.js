@@ -433,6 +433,57 @@ export const api = {
     return rows.map((r) => ({ ...toComment(r), checkin: toCheckin(r.checkins, urls), topic: r.checkins.missions.topic }));
   },
 
+  // ----- 알림 -----
+  /** 이 그룹에서 나에게 온 알림 (최근 50개) */
+  notifications: async (_userId, groupId) => {
+    const rows = check(
+      await supabase
+        .from('notifications')
+        .select('id, kind, body, checkin_id, actor, created_at, read_at')
+        .eq('group_id', groupId)
+        .order('created_at', { ascending: false })
+        .limit(50)
+    );
+    return rows.map((n) => ({
+      id: n.id, kind: n.kind, body: n.body, checkinId: n.checkin_id, actor: n.actor,
+      createdAt: n.created_at, read: Boolean(n.read_at),
+    }));
+  },
+
+  markNotificationsRead: async (_userId, groupId) => {
+    check(await supabase.rpc('mark_notifications_read', { p_group: groupId }));
+  },
+
+  /** 푸시 구독용 공개 키 (send-push 함수가 처음 실행될 때 만든다) */
+  pushPublicKey: async () => {
+    const res = await fetch(`${URL_}/functions/v1/send-push`);
+    if (!res.ok) throw new ApiError('알림 서버에 연결하지 못했어요');
+    return (await res.json()).publicKey;
+  },
+
+  /** 이 기기를 푸시 받는 기기로 저장 (알림 종류 스위치 포함) */
+  savePushSubscription: async (_userId, sub, prefs) => {
+    check(
+      await supabase.rpc('save_push_subscription', {
+        p_endpoint: sub.endpoint, p_p256dh: sub.keys.p256dh, p_auth: sub.keys.auth,
+        p_start: prefs.start, p_done: prefs.done, p_comment: prefs.comment,
+      })
+    );
+  },
+
+  deletePushSubscription: async (_userId, endpoint) => {
+    check(await supabase.rpc('delete_push_subscription', { p_endpoint: endpoint }));
+  },
+
+  /** 이 기기의 알림 종류 스위치 (저장된 적 없으면 null) */
+  pushPrefs: async (_userId, endpoint) => {
+    const rows = check(
+      await supabase.from('push_subscriptions').select('want_start, want_done, want_comment').eq('endpoint', endpoint)
+    );
+    if (!rows.length) return null;
+    return { start: rows[0].want_start, done: rows[0].want_done, comment: rows[0].want_comment };
+  },
+
   /** 한 사람의 이 그룹 인증 전부 (지운 미션 포함, 사진 포함) */
   memberCheckins: async (groupId, userId) => {
     const ms = check(await supabase.from('missions').select('id').eq('group_id', groupId).eq('user_id', userId));

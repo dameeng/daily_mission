@@ -6,6 +6,12 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev"],
       "port": 5173
+    },
+    {
+      "name": "mock",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "set VITE_FORCE_MOCK=1&& npx vite --port 5175"],
+      "port": 5175
     }
   ]
 }

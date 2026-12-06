@@ -12,7 +12,7 @@ import { topicChangeStatus } from './rules';
 const KEY = 'daily-mission-db-v1';
 const empty = () => ({
   users: [], groups: [], members: [], missions: [], checkins: [], penalties: [], results: [], holidays: [],
-  comments: [], reactions: [], rejections: [], flags: [], session: null,
+  comments: [], reactions: [], rejections: [], flags: [], notifications: [], session: null,
 });
 const EMOJIS = ['❤️', '👏', '🔥', '💪'];
 
@@ -75,6 +75,7 @@ function refreshMulti(db, c) {
     return null;
   }
   if (c.photos.length >= min) {
+    if (!c.photo) notify(db, 'done', c);
     c.photo = c.photos[0].photo;
     c.completedAt = c.completedAt || new Date().toISOString();
   } else {
@@ -82,6 +83,32 @@ function refreshMulti(db, c) {
     c.completedAt = null;
   }
   return c;
+}
+
+/**
+ * 알림 만들기 (schema.sql 의 notify_checkin / notify_comment 와 같은 규칙)
+ *   start: 친구가 시작 사진을 올림 / done: 친구가 미션 인증 완료 / comment: 내 사진에 댓글
+ */
+function notify(db, kind, checkin, comment) {
+  const m = db.missions.find((x) => x.id === checkin.missionId);
+  if (!m) return;
+  if (kind !== 'comment' && db.notifications.some((n) => n.checkinId === checkin.id && n.kind === kind)) return;
+  const actorId = kind === 'comment' ? comment.userId : checkin.userId;
+  const name = db.users.find((u) => u.id === actorId)?.nickname || '누군가';
+  const short = comment && (comment.body.length > 40 ? comment.body.slice(0, 40) + '…' : comment.body);
+  const body = {
+    start: `${name}님이 '${m.topic}'을(를) 시작했어요 🏃`,
+    done: `${name}님이 '${m.topic}' 인증을 완료했어요 ✅`,
+    comment: `${name}님이 내 '${m.topic}' 사진에 댓글: ${short}`,
+  }[kind];
+  const to = kind === 'comment'
+    ? (checkin.userId === actorId ? [] : [checkin.userId])
+    : db.members.filter((x) => x.groupId === m.groupId && x.userId !== actorId).map((x) => x.userId);
+  const now = new Date().toISOString();
+  to.forEach((recipient) =>
+    db.notifications.push({ id: uid(), groupId: m.groupId, recipient, actor: actorId, kind, checkinId: checkin.id, body, createdAt: now, read: false })
+  );
+  db.notifications = db.notifications.slice(-300); // 프로토타입 저장 공간 아끼기
 }
 
 /** 오늘 내 여러 장 인증 (사진 고치기용) */
@@ -444,8 +471,33 @@ export const api = {
       const b = body.trim();
       if (!b) throw new ApiError('댓글을 입력해 주세요');
       if (b.length > 200) throw new ApiError('댓글은 200자 이하로 해 주세요');
-      db.comments.push({ id: uid(), checkinId, userId, body: b, createdAt: new Date().toISOString() });
+      const comment = { id: uid(), checkinId, userId, body: b, createdAt: new Date().toISOString() };
+      db.comments.push(comment);
+      const ch = db.checkins.find((x) => x.id === checkinId);
+      if (ch) notify(db, 'comment', ch, comment);
     }),
+
+  // ----- 알림 -----
+  notifications: (userId, groupId) =>
+    run(
+      (db) =>
+        db.notifications
+          .filter((n) => n.recipient === userId && n.groupId === groupId)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .slice(0, 50),
+      false
+    ),
+
+  markNotificationsRead: (userId, groupId) =>
+    run((db) => {
+      db.notifications.forEach((n) => { if (n.recipient === userId && n.groupId === groupId) n.read = true; });
+    }),
+
+  // 프로토타입에서는 휴대폰 푸시를 보낼 서버가 없다
+  pushPublicKey: () => Promise.reject(new ApiError('프로토타입에서는 휴대폰 푸시를 쓸 수 없어요')),
+  savePushSubscription: () => Promise.reject(new ApiError('프로토타입에서는 휴대폰 푸시를 쓸 수 없어요')),
+  deletePushSubscription: () => wait(),
+  pushPrefs: () => wait(null),
 
   /** 내가 쓴 댓글, 또는 내 사진에 달린 댓글만 지울 수 있다 */
   deleteComment: (userId, commentId) =>
@@ -520,6 +572,7 @@ export const api = {
       const now = new Date().toISOString();
       const c = { id: uid(), missionId, userId, checkDate, photo, memo: memo.trim(), createdAt: now, completedAt: now };
       db.checkins.push(c);
+      notify(db, 'done', c);
       return c;
     }),
 
@@ -538,6 +591,7 @@ export const api = {
       // 시작할 때 "무슨 운동을 하는지" 메모를 남길 수 있다. 끝 사진을 올릴 때 이어서 고칠 수 있다
       const c = { id: uid(), missionId, userId, checkDate, photo: null, startPhoto: photo, startedAt: now, memo: memo.trim(), createdAt: now };
       db.checkins.push(c);
+      notify(db, 'start', c);
       return c;
     }),
 
@@ -556,6 +610,7 @@ export const api = {
       c.photo = photo;
       c.memo = memo.trim();
       c.completedAt = new Date().toISOString();
+      notify(db, 'done', c);
       return c;
     }),
 

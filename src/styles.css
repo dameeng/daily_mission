@@ -480,3 +480,18 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .modal-x { position: absolute; top: 10px; right: 14px; border: none; background: none; font-size: 28px; color: var(--muted); cursor: pointer; }
 .viewer-img { width: 100%; border-radius: 14px; margin-top: 16px; }
 .viewer-title { font-weight: 700; margin-top: 10px; }
+
+/* 알림 🔔 */
+.topbar-right { display: flex; align-items: center; gap: 10px; }
+.bell { position: relative; font: inherit; font-size: 20px; line-height: 1; background: none; border: none; padding: 6px; cursor: pointer; }
+.bell-count { position: absolute; top: 0; right: -4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 99px; background: #e5484d; color: #fff; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.note-toast { position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 60; width: min(92vw, 440px); display: flex; gap: 10px; align-items: center; text-align: left; font: inherit; font-size: 14px; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: 0 6px 24px rgba(30, 20, 80, 0.18); cursor: pointer; animation: note-in 0.25s ease-out; }
+@keyframes note-in { from { opacity: 0; transform: translate(-50%, -12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.note-list { display: flex; flex-direction: column; margin: 8px 0 12px; max-height: 60vh; overflow-y: auto; }
+.note-item { display: flex; gap: 10px; padding: 10px 6px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.note-item:last-child { border-bottom: none; }
+.note-item.unread { background: var(--primary-soft); border-radius: 10px; }
+.note-icon { font-size: 18px; }
+.note-text { display: flex; flex-direction: column; gap: 2px; }
+.check-line { display: flex; gap: 10px; align-items: center; font-size: 14px; cursor: pointer; }
+.check-line input { width: 18px; height: 18px; accent-color: var(--primary); }
