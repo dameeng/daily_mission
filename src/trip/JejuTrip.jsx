@@ -12,7 +12,7 @@ import { api } from '../api';
 import { season } from './season';
 
 export const TRIP_DATES = '12/30 ~ 1/5';
-const REGIONS = ['제주시내·공항', '애월', '한림·한경', '조천·함덕', '구좌', '우도', '성산·표선·남원', '서귀포시내', '중문·안덕·대정', '지역 미확인'];
+const REGIONS = ['제주시내·공항', '애월', '한림·한경', '조천·함덕', '구좌', '우도', '성산·표선·남원', '서귀포시내', '중문·안덕·대정'];
 const CAT = {
   tour: { label: '체험', icon: '🎡', color: '#e17055' },
   nature: { label: '자연', icon: '🌿', color: '#00a884' },
@@ -76,8 +76,11 @@ function PlaceCard({ place: p, myLevel, pickers, onPick, onClose, busy, sheet })
       {p.season === 'off' && <div className="trip-note off">🌸 이번 여행 시기(12월 말)에는 보기 어려울 수 있어요</div>}
       {p.detail && <p className="small">{p.detail}</p>}
       {p.address && <p className="muted small">📍 {p.address}</p>}
-      {p.match === 'check' && <p className="muted small">⚠️ 카카오에서 찾은 위치가 PDF와 다를 수 있어요. 카카오맵에서 확인해 주세요.</p>}
-      {p.match === 'none' && <p className="muted small">📍 위치를 못 찾아서 지도에는 없어요. 카카오맵에서 이름으로 찾아보세요.</p>}
+      {p.match === 'check' && (
+        <p className="muted small">
+          ⚠️ {p.pdfRegion ? `PDF에는 '${p.pdfRegion}'로 적혀 있었는데, 카카오에서는 이 위치로 나와요.` : '카카오에서 찾은 위치가 맞는지 확실하지 않아요.'} 카카오맵에서 확인해 주세요.
+        </p>
+      )}
       <div className="trip-links">
         <a className="btn small" href={kakaoLink(p)} target="_blank" rel="noreferrer">카카오맵에서 보기 ↗</a>
         {p.lat && (
@@ -178,7 +181,6 @@ export default function JejuTrip({ user, group, board, onExit }) {
   const [focus, setFocus] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [showNoPin, setShowNoPin] = useState(false);
   const [listWho, setListWho] = useState('me');
   // cats 가 비어 있으면 "전체 종류"
   const [f, setF] = useState({ region: 'all', cats: [], source: 'all', winterOnly: true, mineOnly: false, q: '' });
@@ -225,7 +227,6 @@ export default function JejuTrip({ user, group, board, onExit }) {
   // 지역별 수는 지금 고른 종류 안에서, 종류별 수는 지금 고른 지역 안에서 센다
   const regionCount = (r) => baseList.filter((p) => inCats(p) && (r === 'all' || p.region === r)).length;
   const catCount = (c) => baseList.filter((p) => inRegion(p) && p.cat === c).length;
-  const noPin = visible.filter((p) => !p.lat);
 
   const byId = useMemo(() => new Map((places || []).map((p) => [p.id, p])), [places]);
   const selected = selId && byId.get(selId);
@@ -333,21 +334,7 @@ export default function JejuTrip({ user, group, board, onExit }) {
                 </button>
               ))}
             </div>
-            <div className="muted small">
-              지도에 <b>{visible.length - noPin.length}곳</b>
-              {noPin.length > 0 && (
-                <> · <button className="link small" onClick={() => setShowNoPin((x) => !x)}>위치 없는 곳 {noPin.length}곳 {showNoPin ? '접기' : '보기'}</button></>
-              )}
-            </div>
-            {showNoPin && (
-              <div className="trip-nopin">
-                {noPin.map((p) => (
-                  <button key={p.id} className="chip" onClick={() => setSelId(p.id)}>
-                    {levelOf(p.id) ? LEVEL_SHORT[levelOf(p.id)] : CAT[p.cat].icon} {p.name}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="muted small">지도에 <b>{visible.length}곳</b></div>
           </section>
 
           <TripMap places={visible} levelOf={levelOf} onSelect={onSelect} selId={selId} focus={focus} visible={tab === 'map'} />
@@ -382,7 +369,7 @@ export default function JejuTrip({ user, group, board, onExit }) {
                   return (
                     <button key={p.id} className="row-btn trip-row" onClick={() => openPlace(p)}>
                       <span className="trip-row-main">
-                        <span>{CAT[p.cat].icon} {p.name}{!p.lat && <span className="muted small"> · 📍 위치 없음</span>}</span>
+                        <span>{CAT[p.cat].icon} {p.name}</span>
                         <span className="muted small">
                           {who.map((x) => `${x.userId === user.id ? '나' : x.nickname} ${LEVEL_SHORT[x.level]}`).join(' · ')}
                           {p.detail ? ` · ${p.detail}` : ''}
