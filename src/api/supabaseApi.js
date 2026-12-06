@@ -28,6 +28,12 @@ function check({ data, error }) {
   throw new ApiError(error.message || '문제가 생겼어요');
 }
 
+const toTripEvent = (r) => ({
+  id: r.id, kind: r.kind, title: r.title, startAt: r.start_at.slice(0, 16), endAt: r.end_at.slice(0, 16),
+  placeId: r.place_id, lat: r.lat, lng: r.lng, people: r.people || [], dayLoad: r.day_load, memo: r.memo, createdBy: r.created_by,
+});
+const toTripMessage = (r) => ({ id: r.id, userId: r.user_id, kind: r.kind, body: r.body, placeId: r.place_id, createdAt: r.created_at });
+
 async function myId() {
   const { data } = await supabase.auth.getSession();
   const id = data.session?.user.id;
@@ -451,6 +457,65 @@ export const api = {
     } else {
       check(await supabase.from('trip_picks').delete().eq('group_id', groupId).eq('user_id', userId).eq('place_id', placeId));
     }
+  },
+
+  /** 사람별 여행 정보 [{ userId, name, arriveAt, leaveAt }] (시각은 'YYYY-MM-DDTHH:MM' 제주 현지 시각) */
+  tripMembers: async (groupId) => {
+    const rows = check(await supabase.from('trip_members').select('user_id, name, arrive_at, leave_at').eq('group_id', groupId));
+    return rows.map((r) => ({ userId: r.user_id, name: r.name, arriveAt: r.arrive_at?.slice(0, 16) || null, leaveAt: r.leave_at?.slice(0, 16) || null }));
+  },
+
+  /** 내 여행 정보 저장 (이름 · 도착 · 떠남) */
+  saveTripMember: async (userId, groupId, { name, arriveAt, leaveAt }) => {
+    check(
+      await supabase.from('trip_members').upsert({
+        group_id: groupId, user_id: userId, name: name?.trim() || null, arrive_at: arriveAt || null, leave_at: leaveAt || null,
+      })
+    );
+  },
+
+  /** 숙소(stay)와 고정 일정(fixed) */
+  tripEvents: async (groupId) => {
+    const rows = check(await supabase.from('trip_events').select('*').eq('group_id', groupId).order('start_at'));
+    return rows.map(toTripEvent);
+  },
+
+  /** 일정 저장: id 가 있으면 고치고 없으면 추가 */
+  saveTripEvent: async (groupId, ev) => {
+    const row = {
+      kind: ev.kind, title: ev.title.trim(), start_at: ev.startAt, end_at: ev.endAt, place_id: ev.placeId || null,
+      lat: ev.lat ?? null, lng: ev.lng ?? null, people: ev.people, day_load: ev.dayLoad || null, memo: ev.memo?.trim() || null,
+    };
+    if (ev.id) check(await supabase.from('trip_events').update(row).eq('id', ev.id));
+    else check(await supabase.from('trip_events').insert({ ...row, group_id: groupId }));
+  },
+
+  deleteTripEvent: async (id) => {
+    check(await supabase.from('trip_events').delete().eq('id', id));
+  },
+
+  /** 여행 채팅 최근 200개 (오래된 것부터) */
+  tripMessages: async (groupId) => {
+    const rows = check(
+      await supabase.from('trip_messages').select('*').eq('group_id', groupId).order('id', { ascending: false }).limit(200)
+    );
+    return rows.reverse().map(toTripMessage);
+  },
+
+  sendTripMessage: async (_userId, groupId, body, placeId) => {
+    const b = body.trim();
+    if (!b) throw new ApiError('메시지를 입력해 주세요');
+    check(await supabase.from('trip_messages').insert({ group_id: groupId, body: b.slice(0, 1000), place_id: placeId || null }));
+  },
+
+  /** 새 채팅 메시지가 오면 onNew(message) 를 부른다. 그만 받으려면 돌려준 함수를 부른다 */
+  subscribeTripMessages: (groupId, onNew) => {
+    const ch = supabase
+      .channel(`trip-chat-${groupId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'trip_messages', filter: `group_id=eq.${groupId}` },
+        (payload) => onNew(toTripMessage(payload.new)))
+      .subscribe();
+    return () => supabase.removeChannel(ch);
   },
 
   // ----- 알림 -----

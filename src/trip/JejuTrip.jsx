@@ -1,6 +1,6 @@
 // =====================================================================
-// 🍊 제주 여행 (1단계): 지도에서 가고 싶은 곳을 보고 ⭐꼭 / 👍좋음 / 💤시간 나면 으로 고른다.
-// 장소 목록은 src/data/jeju_places.json (PDF 1028곳 + 카카오 좌표), 고르기는 api.tripPicks 에 저장.
+// 🍊 제주 여행: 🗺 지도(가고 싶은 곳 고르기) / ⭐ 고른 곳 / 📅 일정(숙소·고정 일정·사람별 날짜) / 💬 채팅
+// 장소 목록은 src/data/jeju_places.json (카카오맵에서 찾은 곳 + 좌표), 고르기는 api.tripPicks 에 저장.
 // 그룹 선택 화면 맨 아래 🍊 제주 여행 으로 들어오고, 이 화면을 열 때만 지도와 장소 파일을 불러온다.
 // =====================================================================
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -10,18 +10,11 @@ import 'leaflet/dist/leaflet.css';
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import { api } from '../api';
 import { season } from './season';
+import { CAT, TRIP_DATES, md, hm } from './common';
+import TripSchedule from './TripSchedule';
+import TripChat from './TripChat';
 
-export const TRIP_DATES = '12/30 ~ 1/5';
 const REGIONS = ['제주시내·공항', '애월', '한림·한경', '조천·함덕', '구좌', '우도', '성산·표선·남원', '서귀포시내', '중문·안덕·대정'];
-const CAT = {
-  tour: { label: '체험', icon: '🎡', color: '#e17055' },
-  nature: { label: '자연', icon: '🌿', color: '#00a884' },
-  food: { label: '밥집', icon: '🍚', color: '#e84393' },
-  cafe: { label: '카페', icon: '☕', color: '#a0612d' },
-  bar: { label: '술집', icon: '🍻', color: '#6c5ce7' },
-  stay: { label: '숙소', icon: '🛏', color: '#0984e3' },
-  shop: { label: '쇼핑', icon: '🛍', color: '#636e72' },
-};
 const LEVELS = [
   { id: 'must', label: '⭐ 꼭', short: '⭐' },
   { id: 'good', label: '👍 좋음', short: '👍' },
@@ -30,6 +23,8 @@ const LEVELS = [
 const LEVEL_SHORT = Object.fromEntries(LEVELS.map((l) => [l.id, l.short]));
 const SOURCE = { naver: '네이버', insta: '인스타', both: '네이버·인스타' };
 const JEJU_CENTER = [33.38, 126.55];
+
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 function kakaoLink(p) {
   if (p.kakaoId) return `https://place.map.kakao.com/${p.kakaoId}`;
@@ -92,10 +87,11 @@ function PlaceCard({ place: p, myLevel, pickers, onPick, onClose, busy, sheet })
 }
 
 /** Leaflet 지도: 보이는 장소를 핀으로, 가까운 핀은 숫자로 묶는다 */
-function TripMap({ places, levelOf, onSelect, selId, focus, visible }) {
+function TripMap({ places, levelOf, onSelect, selId, focus, visible, planPins }) {
   const box = useRef(null);
   const map = useRef(null);
   const layer = useRef(null);
+  const planLayer = useRef(null); // 숙소 🏠 · 고정 일정 📌 (묶지 않고 항상 보이게)
   const markers = useRef(new Map()); // 장소 id → 핀 (선택한 핀 모양만 바꾸려고)
   const shown = useRef(null); // 지금 크게 표시 중인 핀 id
   const selRef = useRef(selId);
@@ -115,6 +111,7 @@ function TripMap({ places, levelOf, onSelect, selId, focus, visible }) {
       attribution: '&copy; OpenStreetMap',
     }).addTo(m);
     layer.current = new MarkerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 45 }).addTo(m);
+    planLayer.current = L.layerGroup().addTo(m);
     // 지도 빈 곳을 누르면 열린 장소 창을 닫는다 (핀·숫자 묶음을 누를 때는 불리지 않는다)
     m.on('click', () => pickRef.current(null));
     map.current = m;
@@ -136,6 +133,21 @@ function TripMap({ places, levelOf, onSelect, selId, focus, visible }) {
     );
     shown.current = selRef.current;
   }, [places, levelOf]);
+
+  // 숙소·고정 일정 핀: 누르면 이름과 날짜가 말풍선으로 뜬다
+  useEffect(() => {
+    const g = planLayer.current;
+    g.clearLayers();
+    planPins.forEach((p) => {
+      L.marker([p.lat, p.lng], {
+        icon: L.divIcon({ className: 'trip-pin-wrap', html: `<span class="trip-plan-pin">${p.icon}</span>`, iconSize: [32, 32], iconAnchor: [16, 16] }),
+        zIndexOffset: 5000,
+        title: p.title,
+      })
+        .bindPopup(`<b>${p.icon} ${escapeHtml(p.title)}</b><br>${escapeHtml(p.sub)}`)
+        .addTo(g);
+    });
+  }, [planPins]);
 
   // 고른 핀만 크게 테두리를 둘러 표시한다 (전체 핀을 다시 그리지 않고 두 개만 바꾼다)
   useEffect(() => {
@@ -195,7 +207,27 @@ export default function JejuTrip({ user, group, board, onExit }) {
   const loadPicks = useCallback(() => api.tripPicks(group.id).then(setPicks).catch((e) => setError(e.message)), [group.id]);
   useEffect(() => { loadPicks(); }, [loadPicks]);
 
-  const names = useMemo(() => new Map(board.map((m) => [m.user.id, m.user.nickname])), [board]);
+  // 사람별 여행 정보(이름·도착·떠남)와 숙소·고정 일정
+  const [infos, setInfos] = useState([]);
+  const [events, setEvents] = useState([]);
+  const loadPlan = useCallback(
+    () => Promise.all([api.tripMembers(group.id), api.tripEvents(group.id)])
+      .then(([i, e]) => { setInfos(i); setEvents(e); })
+      .catch((e) => setError(e.message)),
+    [group.id]
+  );
+  useEffect(() => { loadPlan(); }, [loadPlan]);
+  // 탭을 바꿀 때마다 친구들이 바꾼 일정을 새로 불러온다
+  useEffect(() => { if (tab === 'plan' || tab === 'map') loadPlan(); }, [tab, loadPlan]);
+
+  const members = useMemo(() => board.map((m) => ({ id: m.user.id, nickname: m.user.nickname })), [board]);
+  // 여행에서 쓸 이름이 있으면 그 이름, 없으면 닉네임
+  const names = useMemo(() => {
+    const m = new Map(board.map((b) => [b.user.id, b.user.nickname]));
+    infos.forEach((i) => { if (i.name && m.has(i.userId)) m.set(i.userId, i.name); });
+    return m;
+  }, [board, infos]);
+  const nameOf = useCallback((id) => names.get(id) || '나간 사람', [names]);
   // 지금 그룹에 있는 사람이 고른 것만
   const pickMap = useMemo(() => {
     const m = new Map();
@@ -257,6 +289,25 @@ export default function JejuTrip({ user, group, board, onExit }) {
   };
   const onSelect = useCallback((id) => setSelId(id), []);
 
+  // 지도에 숙소 🏠 · 고정 일정 📌
+  const planPins = useMemo(
+    () => events.filter((e) => e.lat).map((e) => ({
+      key: e.id, lat: e.lat, lng: e.lng, icon: e.kind === 'stay' ? '🏠' : '📌', title: e.title,
+      sub: e.kind === 'stay' ? `${md(e.startAt)} ~ ${md(e.endAt)} 숙소` : `${md(e.startAt)} ${hm(e.startAt)}~${hm(e.endAt)}`,
+    })),
+    [events]
+  );
+  // 일정에서 "지도에서 보기" → 그 위치로 지도를 옮긴다
+  const showOnMap = (x) => {
+    if (x.cat) return openPlace(x); // 장소 목록의 장소
+    setSelId(null);
+    setTab('map');
+    setFocus({ lat: x.lat, lng: x.lng, t: Date.now() });
+  };
+  const saveMember = async (v) => { await api.saveTripMember(user.id, group.id, v); await loadPlan(); };
+  const saveEvent = async (ev) => { await api.saveTripEvent(group.id, ev); await loadPlan(); };
+  const deleteEvent = async (id) => { await api.deleteTripEvent(id); await loadPlan(); };
+
   const card = selected && (
     <PlaceCard
       key={selected.id}
@@ -278,7 +329,7 @@ export default function JejuTrip({ user, group, board, onExit }) {
   const myCounts = LEVELS.map((l) => ({ ...l, n: (places || []).filter((p) => levelOf(p.id) === l.id).length }));
 
   return (
-    <div className="page with-tabs trip">
+    <div className={`page with-tabs trip ${tab === 'chat' ? 'chat-open' : ''}`}>
       <header className="topbar">
         <button className="link back-link" onClick={onExit}>‹ 데일리미션</button>
         <h2>🍊 제주 여행 <span className="muted small">{TRIP_DATES}</span></h2>
@@ -337,7 +388,7 @@ export default function JejuTrip({ user, group, board, onExit }) {
             <div className="muted small">지도에 <b>{visible.length}곳</b></div>
           </section>
 
-          <TripMap places={visible} levelOf={levelOf} onSelect={onSelect} selId={selId} focus={focus} visible={tab === 'map'} />
+          <TripMap places={visible} levelOf={levelOf} onSelect={onSelect} selId={selId} focus={focus} visible={tab === 'map'} planPins={planPins} />
           <p className="muted small center-text">핀을 누르면 장소 정보와 고르기 버튼이 아래에서 올라와요. 숫자 동그라미를 누르면 확대돼요.</p>
           {tab === 'map' && card}
         </div>
@@ -385,16 +436,19 @@ export default function JejuTrip({ user, group, board, onExit }) {
         </>
       )}
 
-      {tab === 'plan' && (
-        <section className="card stack">
-          <h3>📅 일정 짜기</h3>
-          <p className="muted small">2단계에서 만들어요. 고른 곳을 날짜별로 묶고, 숙소와 1/1 한라산 일출 산행 같은 고정 일정에 맞춰 동선을 자동으로 짜 줄 거예요.</p>
-          <p className="muted small">지금은 🗺 지도에서 가고 싶은 곳을 ⭐ 꼭 / 👍 좋음 / 💤 시간 나면 으로 골라 주세요.</p>
-        </section>
+      {places && tab === 'plan' && (
+        <TripSchedule
+          user={user} members={members} nameOf={nameOf} infos={infos} events={events} places={places}
+          onSaveMember={saveMember} onSaveEvent={saveEvent} onDeleteEvent={deleteEvent} onOpenPlace={showOnMap}
+        />
+      )}
+
+      {places && tab === 'chat' && (
+        <TripChat user={user} groupId={group.id} nameOf={nameOf} places={places} onOpenPlace={openPlace} />
       )}
 
       <nav className="tabs">
-        {[['map', '🗺', '지도'], ['list', '⭐', '고른 곳'], ['plan', '📅', '일정']].map(([id, icon, label]) => (
+        {[['map', '🗺', '지도'], ['list', '⭐', '고른 곳'], ['plan', '📅', '일정'], ['chat', '💬', '채팅']].map(([id, icon, label]) => (
           <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
             <span>{icon}</span>
             {label}

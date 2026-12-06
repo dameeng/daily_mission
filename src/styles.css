@@ -540,6 +540,64 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .trip-drop-item:last-child { border-bottom: none; }
 .trip-drop-item.on { background: var(--primary-soft); color: var(--primary); font-weight: 700; }
 .trip-drop-done { margin: 8px; }
+
+/* 탭 4개 (지도 · 고른 곳 · 일정 · 채팅) */
+.trip .tabs { grid-template-columns: repeat(4, 1fr); z-index: 30; }
+.trip-modal { z-index: 60; }
+.trip-modal .modal { gap: 12px; }
+
+/* 📅 일정 */
+.trip-me.todo { border: 1.5px solid #f0a500; }
+.trip .btn.small, .trip-event .chip { white-space: nowrap; flex: none; }
+.trip-day.off { opacity: 0.6; }
+.trip-people { display: flex; flex-wrap: wrap; gap: 4px; }
+.trip-person { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+.trip-person.off { background: none; color: var(--muted); border: 1px dashed var(--line-strong); text-decoration: line-through; font-weight: 400; }
+.trip-event {
+  font: inherit; color: var(--text); text-align: left; width: 100%; display: flex; flex-direction: column; gap: 4px;
+  padding: 9px 10px; border-radius: 12px; border: none; background: #fff6d6; cursor: pointer;
+}
+:root[data-theme='dark'] .trip-event { background: #3a3220; }
+.trip-event.stay { background: var(--sunken); }
+.trip-event.stay.todo { flex-direction: row; justify-content: space-between; align-items: center; border: 1.5px dashed #f0a500; background: none; }
+.trip-event-title { font-weight: 600; font-size: 14px; }
+.trip-move { font-size: 13px; color: var(--muted); padding: 2px 4px; }
+.trip-day-add { display: flex; gap: 14px; flex-wrap: wrap; }
+.trip-field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.trip-field > span { font-size: 13px; color: var(--muted); font-weight: 600; }
+.trip-when { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.trip-when select, .trip-when input { width: auto; flex: 1; min-width: 0; padding: 10px; font: inherit; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); }
+.trip-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.trip-picked-place { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--primary-soft); }
+.trip-find-row { border: 1px solid var(--line); border-radius: 10px; }
+.trip-everyone { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 12px; }
+.trip-everyone-row { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+.trip-plan-pin { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 17px; background: #fff; border: 3px solid #f0a500; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.35); }
+
+/* 💬 채팅 */
+.trip.chat-open { padding-bottom: 150px; }
+.trip-chat { display: flex; flex-direction: column; gap: 6px; }
+.trip-chat-date { align-self: center; font-size: 12px; color: var(--muted); background: var(--sunken); padding: 3px 10px; border-radius: 99px; margin: 6px 0; }
+.trip-chat-system { align-self: center; font-size: 12px; text-align: center; color: #8a6100; background: #fff6d6; padding: 5px 10px; border-radius: 10px; max-width: 92%; }
+:root[data-theme='dark'] .trip-chat-system { background: #3a3220; color: #f5d27a; }
+.trip-msg { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.trip-msg.mine { align-items: flex-end; }
+.trip-msg-name { font-size: 12px; color: var(--muted); padding-left: 4px; }
+.trip-msg-line { display: flex; align-items: flex-end; gap: 4px; max-width: 85%; }
+.trip-msg.mine .trip-msg-line { flex-direction: row-reverse; }
+.trip-bubble { background: var(--card); border-radius: 14px; padding: 8px 11px; display: flex; flex-direction: column; gap: 6px; font-size: 15px; word-break: break-word; white-space: pre-wrap; }
+.trip-msg.mine .trip-bubble { background: var(--primary); color: #fff; }
+.trip-msg-time { font-size: 11px; color: var(--muted); flex: none; }
+.trip-place-card { font: inherit; color: var(--text); text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+.trip-place-go { color: var(--primary); }
+.trip-chat-input {
+  position: fixed; z-index: 25; left: 50%; transform: translateX(-50%); bottom: calc(62px + env(safe-area-inset-bottom));
+  width: 100%; max-width: 480px; background: var(--bg); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line);
+}
+.trip-chat-row { display: flex; gap: 6px; align-items: center; }
+.trip-chat-row input { flex: 1; min-width: 0; padding: 10px 12px; }
+.trip-chat-row .chip { flex: none; }
+.trip-chat-pick { gap: 6px; max-height: 38vh; overflow-y: auto; }
 .trip-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .trip-warn { font-size: 13px; color: #d63031; background: var(--danger-soft); border-radius: 10px; padding: 6px 10px; }
 .trip-note { font-size: 13px; border-radius: 10px; padding: 6px 10px; }

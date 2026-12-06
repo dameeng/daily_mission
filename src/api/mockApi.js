@@ -48,6 +48,18 @@ function run(fn, write = true) {
   }
 }
 
+// ----- 제주 여행 도우미 -----
+const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
+function tripName(db, groupId, userId) {
+  const t = (db.tripMembers || []).find((m) => m.groupId === groupId && m.userId === userId);
+  return t?.name || db.users.find((u) => u.id === userId)?.nickname || '누군가';
+}
+function tripSystem(db, groupId, userId, body) {
+  db.tripMessages = db.tripMessages || [];
+  db.tripMessages.push({ id: nextMsgId(db), groupId, userId, kind: 'system', body, placeId: null, createdAt: new Date().toISOString() });
+}
+const nextMsgId = (db) => Math.max(0, ...(db.tripMessages || []).map((m) => m.id)) + 1;
+
 function makeCode(db) {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code;
@@ -487,6 +499,71 @@ export const api = {
       db.tripPicks = db.tripPicks.filter((p) => !(p.groupId === groupId && p.userId === userId && p.placeId === placeId));
       if (level) db.tripPicks.push({ groupId, userId, placeId, level });
     }),
+
+  tripMembers: (groupId) =>
+    run((db) => (db.tripMembers || []).filter((m) => m.groupId === groupId).map(({ groupId: _g, ...m }) => m), false),
+
+  saveTripMember: (userId, groupId, { name, arriveAt, leaveAt }) =>
+    run((db) => {
+      const n = name?.trim() || null;
+      if (n && n.length > 10) throw new ApiError('이름은 10자까지 쓸 수 있어요');
+      if (arriveAt && leaveAt && arriveAt > leaveAt) throw new ApiError('떠나는 시각이 도착보다 빨라요');
+      const old = (db.tripMembers || []).find((m) => m.groupId === groupId && m.userId === userId);
+      db.tripMembers = (db.tripMembers || []).filter((m) => m !== old);
+      db.tripMembers.push({ groupId, userId, name: n, arriveAt: arriveAt || null, leaveAt: leaveAt || null });
+      if (arriveAt && leaveAt && (!old || old.arriveAt !== arriveAt || old.leaveAt !== leaveAt)) {
+        tripSystem(db, groupId, userId, `${tripName(db, groupId, userId)}님이 여행 날짜를 ${md(arriveAt)} ${arriveAt.slice(11)} ~ ${md(leaveAt)} ${leaveAt.slice(11)}로 정했어요`);
+      }
+    }),
+
+  tripEvents: (groupId) =>
+    run((db) => (db.tripEvents || []).filter((e) => e.groupId === groupId).sort((a, b) => a.startAt.localeCompare(b.startAt)), false),
+
+  saveTripEvent: (groupId, ev) =>
+    run((db) => {
+      const title = ev.title?.trim();
+      if (!title) throw new ApiError('이름을 입력해 주세요');
+      if (title.length > 40) throw new ApiError('이름은 40자까지 쓸 수 있어요');
+      if (ev.startAt > ev.endAt) throw new ApiError('끝나는 시각이 시작보다 빨라요');
+      const me = db.session;
+      db.tripEvents = db.tripEvents || [];
+      const row = { ...ev, title, memo: ev.memo?.trim() || null, groupId };
+      if (ev.id) {
+        db.tripEvents = db.tripEvents.map((e) => (e.id === ev.id ? { ...e, ...row } : e));
+      } else {
+        row.id = uid();
+        row.createdBy = me;
+        db.tripEvents.push(row);
+      }
+      tripSystem(db, groupId, me, `${tripName(db, groupId, me)}님이 ${md(row.startAt)} ${row.kind === 'stay' ? '숙소' : '일정'} "${title}"을(를) ${ev.id ? '바꿨어요' : '추가했어요'}`);
+    }),
+
+  deleteTripEvent: (id) =>
+    run((db) => {
+      const e = (db.tripEvents || []).find((x) => x.id === id);
+      if (!e) return;
+      db.tripEvents = db.tripEvents.filter((x) => x.id !== id);
+      tripSystem(db, e.groupId, db.session, `${tripName(db, e.groupId, db.session)}님이 ${md(e.startAt)} ${e.kind === 'stay' ? '숙소' : '일정'} "${e.title}"을(를) 지웠어요`);
+    }),
+
+  tripMessages: (groupId) => run((db) => (db.tripMessages || []).filter((m) => m.groupId === groupId).slice(-200), false),
+
+  sendTripMessage: (userId, groupId, body, placeId) =>
+    run((db) => {
+      const b = body.trim();
+      if (!b) throw new ApiError('메시지를 입력해 주세요');
+      db.tripMessages = db.tripMessages || [];
+      db.tripMessages.push({ id: nextMsgId(db), groupId, userId, kind: 'text', body: b.slice(0, 1000), placeId: placeId || null, createdAt: new Date().toISOString() });
+    }),
+
+  /** 프로토타입은 실시간 대신 2초마다 새 메시지를 확인한다 (다른 탭에서 사용자를 바꿔 보낸 것도 보이게) */
+  subscribeTripMessages: (groupId, onNew) => {
+    let last = Math.max(0, ...(load().tripMessages || []).filter((m) => m.groupId === groupId).map((m) => m.id));
+    const t = setInterval(() => {
+      (load().tripMessages || []).filter((m) => m.groupId === groupId && m.id > last).forEach((m) => { last = m.id; onNew(m); });
+    }, 2000);
+    return () => clearInterval(t);
+  },
 
   // ----- 알림 -----
   notifications: (userId, groupId) =>
