@@ -9,7 +9,7 @@ import { todayKST, addDays, kstDate } from '../lib/date';
 import { placeholderPhoto } from '../lib/image';
 import { topicChangeStatus } from './rules';
 
-const KEY = 'daily-mission-db-v1';
+const KEY = 'woorikkiri-db-v1';
 const empty = () => ({
   users: [], groups: [], members: [], missions: [], checkins: [], penalties: [], results: [], holidays: [],
   comments: [], reactions: [], rejections: [], flags: [], notifications: [], tripPicks: [], session: null,
@@ -520,7 +520,8 @@ export const api = {
         db.tripMembers = [...(db.tripMembers || []), { tripId: t.id, userId, name: null, arriveAt: null, leaveAt: null }];
         tripSystem(db, t.id, userId, `${tripName(db, t.id, userId)}님이 여행방에 들어왔어요`);
       }
-      return t;
+      if (!t.ownerId) t.ownerId = userId; // 방장이 없는 방(고정 방)은 처음 들어온 사람이 방장
+      return { ...t };
     }),
 
   leaveTrip: (userId, tripId) =>
@@ -529,16 +530,38 @@ export const api = {
       tripSystem(db, tripId, userId, `${tripName(db, tripId, userId)}님이 여행방을 나갔어요`);
       db.tripPicks = db.tripPicks.filter((p) => !(p.tripId === tripId && p.userId === userId));
       db.tripMembers = db.tripMembers.filter((m) => !(m.tripId === tripId && m.userId === userId));
+      // 모두 나가도 방은 남긴다. 방장이 나가면 다음 사람(없으면 비움)
       const left = db.tripMembers.filter((m) => m.tripId === tripId);
-      if (left.length === 0) {
-        // 아무도 없으면 여행방과 그 안의 것을 모두 지운다
-        db.trips = db.trips.filter((t) => t.id !== tripId);
-        db.tripPicks = db.tripPicks.filter((p) => p.tripId !== tripId);
-        db.tripEvents = (db.tripEvents || []).filter((e) => e.tripId !== tripId);
-        db.tripMessages = (db.tripMessages || []).filter((m) => m.tripId !== tripId);
-      } else {
-        db.trips = db.trips.map((t) => (t.id === tripId && t.ownerId === userId ? { ...t, ownerId: left[0].userId } : t));
-      }
+      db.trips = db.trips.map((t) => (t.id === tripId && t.ownerId === userId ? { ...t, ownerId: left[0]?.userId || null } : t));
+    }),
+
+  renameTrip: (userId, tripId, name) =>
+    run((db) => {
+      const t = (db.trips || []).find((x) => x.id === tripId);
+      if (t?.ownerId !== userId) throw new ApiError('방장만 여행방 이름을 바꿀 수 있어요');
+      const n = name.trim();
+      if (!n) throw new ApiError('여행방 이름을 입력해 주세요');
+      t.name = n.slice(0, 30);
+      return { ...t };
+    }),
+
+  transferTripOwner: (userId, tripId, toUserId) =>
+    run((db) => {
+      const t = (db.trips || []).find((x) => x.id === tripId);
+      if (t?.ownerId !== userId) throw new ApiError('방장만 방장을 넘길 수 있어요');
+      if (!db.tripMembers.some((m) => m.tripId === tripId && m.userId === toUserId)) throw new ApiError('이 여행방 사람에게만 넘길 수 있어요');
+      t.ownerId = toUserId;
+      return { ...t };
+    }),
+
+  kickTripMember: (userId, tripId, targetId) =>
+    run((db) => {
+      const t = (db.trips || []).find((x) => x.id === tripId);
+      if (t?.ownerId !== userId) throw new ApiError('방장만 내보낼 수 있어요');
+      if (targetId === userId) throw new ApiError('나 자신은 내보낼 수 없어요. 여행방 나가기를 이용해 주세요');
+      tripSystem(db, tripId, userId, `${tripName(db, tripId, targetId)}님이 여행방에서 나갔어요`);
+      db.tripPicks = db.tripPicks.filter((p) => !(p.tripId === tripId && p.userId === targetId));
+      db.tripMembers = db.tripMembers.filter((m) => !(m.tripId === tripId && m.userId === targetId));
     }),
 
   tripPicks: (tripId) =>
@@ -947,11 +970,11 @@ export const api = {
           db.holidays.push({ groupId: g.id, userId: u.id, date: hd, createdAt: new Date().toISOString() });
         }
       }
-      // 제주 여행방: 나·민지·준호가 들어간 방 하나, 그리고 코드로 들어가 보기용 방(서연 혼자, 코드 JEJUDEMO)
+      // 제주 여행방: 나·민지·준호가 들어간 방 하나, 그리고 실제 서비스처럼 미리 만들어 둔 고정 방(코드 JEJUDEMO, 서연만 있음)
       const nick = (n) => db.users.find((x) => x.nickname === n)?.id;
       const tm = (tripId, userId) => ({ tripId, userId, name: null, arriveAt: null, leaveAt: null });
       const t1 = { id: uid(), name: '우리 제주 여행', inviteCode: makeCode(db) + 'JJ', ownerId: userId };
-      const t2 = { id: uid(), name: '서연이네 제주', inviteCode: 'JEJUDEMO', ownerId: nick('서연') };
+      const t2 = { id: uid(), name: '🍊 제주 여행', inviteCode: 'JEJUDEMO', ownerId: nick('서연') };
       db.trips = [...(db.trips || []).filter((t) => t.inviteCode !== 'JEJUDEMO'), t1, t2];
       db.tripMembers = [...(db.tripMembers || []), tm(t1.id, userId), tm(t1.id, nick('민지')), tm(t1.id, nick('준호')), tm(t2.id, nick('서연'))];
       return g;

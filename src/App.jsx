@@ -438,27 +438,58 @@ function Login({ onLogin }) {
 // ---------------------------------------------------------------------
 function GroupPicker({ user, onPick, onTrip, onLogout }) {
   const [groups, setGroups] = useState([]);
+  const [trips, setTrips] = useState([]);
+  const [kind, setKind] = useState('mission'); // 새로 만들 방 종류: mission(미션 그룹) | trip(🍊 여행방)
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const { busy, error, go } = useAsync();
 
   useEffect(() => {
     api.myGroups(user.id).then(setGroups);
+    api.myTrips(user.id).then(setTrips).catch(() => setTrips([]));
   }, [user.id]);
+
+  const create = () =>
+    go(async () => {
+      if (kind === 'trip') onTrip(await api.createTrip(user.id, name));
+      else onPick(await api.createGroup(user.id, name));
+    });
+
+  // 초대코드는 하나의 칸에: 미션 그룹 코드인지 먼저 보고, 아니면 여행방 코드인지 본다
+  const join = () =>
+    go(async () => {
+      try {
+        onPick(await api.joinGroup(user.id, code));
+      } catch (e) {
+        if (!/찾을 수 없/.test(e.message)) throw e;
+        try {
+          onTrip(await api.joinTrip(user.id, code));
+        } catch (e2) {
+          if (/찾을 수 없/.test(e2.message)) throw new Error('초대코드를 찾을 수 없어요');
+          throw e2;
+        }
+      }
+    });
 
   return (
     <div className="page">
       <header className="topbar">
-        <h2>{user.nickname}님의 그룹</h2>
+        <h2>{user.nickname}님의 방</h2>
         <button className="link" onClick={onLogout}>로그아웃</button>
       </header>
 
-      {groups.length > 0 && (
+      {(groups.length > 0 || trips.length > 0) && (
         <section className="card">
-          <h3>내 그룹</h3>
+          <h3>내 방</h3>
           {groups.map((g) => (
             <button key={g.id} className="row-btn" onClick={() => onPick(g)}>
-              <span>{g.name}</span>
+              <span>✅ {g.name} <span className="muted small">미션 그룹</span></span>
+              <span className="muted">›</span>
+            </button>
+          ))}
+          {trips.map((t) => (
+            <button key={t.id} className="row-btn" onClick={() => onTrip(t)}>
+              <span>{t.name.startsWith('🍊') ? '' : '🍊 '}{t.name} <span className="muted small">여행방 · 👥 {t.memberCount}명</span></span>
               <span className="muted">›</span>
             </button>
           ))}
@@ -466,17 +497,29 @@ function GroupPicker({ user, onPick, onTrip, onLogout }) {
       )}
 
       <section className="card stack">
-        <h3>새 그룹 만들기</h3>
-        <input placeholder="예) 갓생 크루" value={name} onChange={(e) => setName(e.target.value)} maxLength={30} />
-        <button className="btn primary" disabled={busy} onClick={() => go(async () => onPick(await api.createGroup(user.id, name)))}>
-          만들기
+        <h3>새 방 만들기</h3>
+        <div className="kind-pick">
+          <button className={kind === 'mission' ? 'on' : ''} onClick={() => setKind('mission')}>
+            ✅ 미션 그룹<small>매일 사진으로 인증</small>
+          </button>
+          <button className={kind === 'trip' ? 'on' : ''} onClick={() => setKind('trip')}>
+            🍊 여행방<small>제주 12/30 ~ 1/5</small>
+          </button>
+        </div>
+        <input
+          placeholder={kind === 'trip' ? '예) 우리 제주 여행' : '예) 갓생 크루'}
+          value={name} onChange={(e) => setName(e.target.value)} maxLength={30}
+        />
+        <button className="btn primary" disabled={busy} onClick={create}>
+          {kind === 'trip' ? '여행방 만들기' : '미션 그룹 만들기'}
         </button>
       </section>
 
       <section className="card stack">
         <h3>초대코드로 참여</h3>
+        <p className="muted small">미션 그룹 코드든 여행방 코드든 여기에 넣으면 돼요.</p>
         <input placeholder="초대코드" value={code} onChange={(e) => setCode(e.target.value.trim().toUpperCase())} maxLength={8} />
-        <button className="btn" disabled={busy} onClick={() => go(async () => onPick(await api.joinGroup(user.id, code)))}>
+        <button className="btn" disabled={busy} onClick={join}>
           참여하기
         </button>
       </section>
@@ -486,58 +529,13 @@ function GroupPicker({ user, onPick, onTrip, onLogout }) {
       {IS_MOCK && (
         <section className="card demo">
           <h3>🧪 화면 미리보기</h3>
-          <p className="muted">친구 3명과 지난 3주 기록이 들어간 데모 그룹을 만들어요.</p>
+          <p className="muted">친구 3명과 지난 3주 기록이 들어간 데모 그룹을 만들어요. 여행방 코드 JEJUDEMO 도 함께 생겨요.</p>
           <button className="btn" disabled={busy} onClick={() => go(async () => onPick(await api.seedDemo(user.id)))}>
             데모 그룹 만들기
           </button>
         </section>
       )}
-
-      <TripRooms user={user} onTrip={onTrip} />
     </div>
-  );
-}
-
-// 🍊 제주 여행방: 미션 그룹과 따로, 여행방을 만들거나 초대코드로 들어간다
-function TripRooms({ user, onTrip }) {
-  const [trips, setTrips] = useState(null);
-  const [mode, setMode] = useState(null); // 'new' | 'join' | null
-  const [name, setName] = useState('우리 제주 여행');
-  const [code, setCode] = useState('');
-  const { busy, error, go } = useAsync();
-
-  useEffect(() => {
-    api.myTrips(user.id).then(setTrips).catch(() => setTrips([]));
-  }, [user.id]);
-
-  return (
-    <section className="card stack">
-      <h3>🍊 제주 여행 <span className="muted small">12/30 ~ 1/5 · 여행방</span></h3>
-      {trips?.map((t) => (
-        <button key={t.id} className="row-btn" onClick={() => onTrip(t)}>
-          <span>{t.name} <span className="muted small">👥 {t.memberCount}명</span></span>
-          <span className="muted">›</span>
-        </button>
-      ))}
-      {trips?.length === 0 && <p className="muted small">여행방을 만들거나, 친구에게 받은 여행 초대코드로 들어가요. 미션 그룹과 따로라서 누구와도 함께 갈 수 있어요.</p>}
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button className={`btn small ${mode === 'new' ? 'primary' : ''}`} onClick={() => setMode(mode === 'new' ? null : 'new')}>+ 여행방 만들기</button>
-        <button className={`btn small ${mode === 'join' ? 'primary' : ''}`} onClick={() => setMode(mode === 'join' ? null : 'join')}>코드로 참여</button>
-      </div>
-      {mode === 'new' && (
-        <>
-          <input placeholder="여행방 이름" value={name} onChange={(e) => setName(e.target.value)} maxLength={30} />
-          <button className="btn primary" disabled={busy} onClick={() => go(async () => onTrip(await api.createTrip(user.id, name)))}>만들기</button>
-        </>
-      )}
-      {mode === 'join' && (
-        <>
-          <input placeholder="여행 초대코드" value={code} onChange={(e) => setCode(e.target.value.trim().toUpperCase())} maxLength={8} />
-          <button className="btn primary" disabled={busy} onClick={() => go(async () => onTrip(await api.joinTrip(user.id, code)))}>들어가기</button>
-        </>
-      )}
-      {error && <div className="error small">{error}</div>}
-    </section>
   );
 }
 
@@ -546,7 +544,7 @@ function TripScreen({ user, trip, onExit }) {
   const loading = <div className="center-screen muted">제주 여행 지도를 불러오는 중…</div>;
   return (
     <Suspense fallback={loading}>
-      <JejuTrip user={user} trip={trip} onExit={onExit} onLeave={onExit} />
+      <JejuTrip user={user} trip={trip} onExit={onExit} renderGuide={(onBack) => <UsageGuide onBack={onBack} />} />
     </Suspense>
   );
 }
@@ -905,11 +903,11 @@ function TodayTab({ user, group, board, reload, goMission }) {
   const holiday = useAsync();
 
   // 내 사진에 달린 새 댓글 (마지막으로 확인한 뒤로). 확인 시각은 이 휴대폰에 저장한다
-  const seenKey = `daily-mission-comments-seen-${user.id}-${group.id}`;
+  const seenKey = `woorikkiri-comments-seen-${user.id}-${group.id}`;
   const [newComments, setNewComments] = useState([]);
   const [showNew, setShowNew] = useState(false);
   // 방장이 내 인증을 무효 처리한 알림 (확인한 시각은 이 휴대폰에 저장)
-  const rejSeenKey = `daily-mission-rejections-seen-${user.id}-${group.id}`;
+  const rejSeenKey = `woorikkiri-rejections-seen-${user.id}-${group.id}`;
   const [rejSeen, setRejSeen] = useState(() => localStorage.getItem(rejSeenKey) || '');
   useEffect(() => {
     const since = localStorage.getItem(seenKey) || new Date(Date.now() - 3 * 86400e3).toISOString();
@@ -2056,7 +2054,8 @@ function UsageGuide({ onBack }) {
           <ol>
             <li><b>회원가입</b>: 이메일과 비밀번호로 가입하고, 메일의 확인 링크를 눌러요 (노트북에서 눌러도 돼요)</li>
             <li><b>닉네임</b>: 친구들에게 보일 이름을 정해요</li>
-            <li><b>그룹</b>: 새 그룹을 만들거나, 친구에게 받은 <b>초대코드</b>로 참여해요. 그룹을 만든 사람이 <b>👑 방장</b>이에요</li>
+            <li><b>방 만들기</b>: 로그인하면 나오는 화면의 <b>새 방 만들기</b>에서 <b>✅ 미션 그룹</b>(매일 사진 인증)과 <b>🍊 여행방</b>(제주 여행) 중 하나를 골라 만들어요. 만든 사람이 <b>👑 방장</b>이에요</li>
+            <li><b>참여</b>: 친구에게 받은 <b>초대코드</b>를 <b>초대코드로 참여</b> 칸에 넣어요. 미션 그룹 코드든 여행방 코드든 같은 칸에 넣으면 알아서 들어가요</li>
             <li><b>미션 정하기</b>: <b>🎯 내 미션</b> 탭에서 미션(최대 3개)과 인증 방식을 정해요</li>
             <li><b>앱 설치</b>: 설정 → 👤 개인 설정 → 앱으로 설치하기를 따라 하면 홈 화면에 아이콘이 생겨요</li>
           </ol>
@@ -2172,8 +2171,9 @@ function UsageGuide({ onBack }) {
 
         <GuideSection title="🍊 제주 여행">
           <ul>
-            <li>로그인하면 나오는 <b>그룹 선택 화면 맨 아래</b> <b>🍊 제주 여행</b>에서 <b>여행방</b>을 만들거나, 친구에게 받은 <b>여행 초대코드</b>로 들어가요. 여행방은 <b>미션 그룹과 따로</b>라서 미션을 같이 안 하는 친구도 함께할 수 있어요</li>
-            <li>여행 화면 오른쪽 위 <b>👥 N명</b>을 누르면 <b>여행 초대코드</b>(복사 버튼), 들어온 사람, <b>여행방 나가기</b>가 보여요. 나가면 내가 고른 곳은 지워지고 일정·채팅은 남아요. 마지막 사람이 나가면 여행방이 통째로 지워져요. 왼쪽 위 <b>‹ 우리끼리</b>로 돌아와요</li>
+            <li>제주 여행은 <b>여행방</b>에서 해요. 우리가 같이 쓰는 <b>🍊 제주 여행</b> 방은 미리 만들어 두었고, 받은 <b>초대코드</b>로 들어가요. 새 여행방을 만들 수도 있어요. 여행방은 <b>미션 그룹과 따로</b>라서 미션을 같이 안 하는 친구도 함께할 수 있어요</li>
+            <li><b>⚙️ 설정</b> 탭(또는 오른쪽 위 <b>👥 N명</b>): <b>여행 초대코드</b>(복사 버튼), 함께 가는 사람과 여행 날짜, <b>여행방 나가기</b>가 있어요. <b>👑 방장</b>은 여행방 이름 바꾸기, 방장 넘기기, 내보내기를 할 수 있어요</li>
+            <li>나가거나 내보내지면 그 사람이 고른 곳은 지워지고 일정·채팅은 남아요. 모두 나가도 여행방은 지워지지 않고, 방장이 없는 방에 처음 들어온 사람이 방장이 돼요. 왼쪽 위 <b>‹ 우리끼리</b>로 돌아와요</li>
             <li><b>🗺 지도</b>: 가고 싶은 곳 리스트 중 카카오맵에서 찾은 <b>796곳</b>이 핀으로 떠요. 가까운 핀은 숫자 묶음으로 보이고, 확대하면 풀려요</li>
             <li><b>📍 지역 ▾</b>, <b>🏷 종류 ▾</b>를 누르면 아래로 목록이 펼쳐져요. 줄마다 몇 곳인지 보여요</li><li>지역은 하나를 누르면 바로 바뀌어요. 종류는 처음 누른 것<b>만</b> 보이고, 더 누르면 함께 보이고, 다시 누르면 빠져요. <b>전체 종류</b>를 누르면 처음처럼 모두 보여요</li><li>출처(네이버·인스타)로 거르거나, 이름·메모로 찾을 수도 있어요</li>
             <li><b>겨울에 갈 수 있는 곳만</b>이 처음부터 켜져 있어요. 벚꽃·여름 한정처럼 12월 말~1월 초에 못 보는 곳은 숨겨요 (이름·메모로 짐작한 거라 틀릴 수 있어요)</li>

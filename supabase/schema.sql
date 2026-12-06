@@ -1,5 +1,5 @@
 -- =====================================================================
--- 데일리미션 Supabase 스키마 (전체 최신본)
+-- 우리끼리 Supabase 스키마 (전체 최신본)
 --
 -- 새 Supabase 프로젝트를 만들 때는 이 파일 하나만 SQL Editor 에 통째로 붙여넣고 실행하면 된다.
 -- 이미 쓰고 있는 프로젝트는 이 파일을 다시 실행하지 말고, migrations 폴더에서 아직 안 한 것만 실행한다.
@@ -1730,34 +1730,7 @@ returns text language sql stable security definer set search_path = '' as $$
     '누군가');
 $$;
 
--- 여행방 만들기: 만든 사람이 첫 번째 사람
-create or replace function public.create_trip(p_name text)
-returns public.trips language plpgsql security definer set search_path = '' as $$
-declare t public.trips;
-begin
-  if auth.uid() is null then raise exception '다시 로그인해 주세요'; end if;
-  insert into public.trips (name, owner_id) values (trim(p_name), auth.uid()) returning * into t;
-  insert into public.trip_members (trip_id, user_id) values (t.id, auth.uid());
-  return t;
-end $$;
-
--- 초대코드로 여행방 참여 (이미 들어와 있으면 그대로)
-create or replace function public.join_trip(p_code text)
-returns public.trips language plpgsql security definer set search_path = '' as $$
-declare t public.trips;
-begin
-  if auth.uid() is null then raise exception '다시 로그인해 주세요'; end if;
-  select * into t from public.trips where invite_code = upper(trim(p_code));
-  if t.id is null then raise exception '여행 초대코드를 찾을 수 없어요'; end if;
-  if not exists (select 1 from public.trip_members where trip_id = t.id and user_id = auth.uid()) then
-    insert into public.trip_members (trip_id, user_id) values (t.id, auth.uid());
-    insert into public.trip_messages (trip_id, user_id, kind, body)
-    values (t.id, auth.uid(), 'system', format('%s님이 여행방에 들어왔어요', public.trip_display_name(t.id, auth.uid())));
-  end if;
-  return t;
-end $$;
-
--- 여행방 나가기: 내 고르기는 지우고, 일정·채팅은 남긴다. 마지막 사람이면 여행방도 지운다
+-- 여행방 나가기: 내 고르기는 지우고, 일정·채팅은 남긴다. 모두 나가도 방은 남는다 (방장은 다음 사람, 없으면 비움)
 create or replace function public.leave_trip(p_trip uuid)
 returns void language plpgsql security definer set search_path = '' as $$
 begin
@@ -1769,18 +1742,6 @@ begin
   update public.trips set owner_id = (select user_id from public.trip_members where trip_id = p_trip order by joined_at limit 1)
   where id = p_trip and owner_id = auth.uid();
 end $$;
-
--- 사람이 아무도 없는 여행방은 지운다 (나가기·회원 탈퇴 모두)
-create or replace function public.drop_empty_trip()
-returns trigger language plpgsql security definer set search_path = '' as $$
-begin
-  if not exists (select 1 from public.trip_members where trip_id = old.trip_id) then
-    delete from public.trips where id = old.trip_id;
-  end if;
-  return null;
-end $$;
-create trigger drop_empty_trip after delete on public.trip_members
-  for each row execute function public.drop_empty_trip();
 
 -- 일정에 새로 넣은 사람은 그 여행방 사람이어야 한다 (이미 있던 사람은 나갔어도 그대로 둔다)
 create or replace function public.check_trip_event()
@@ -1841,14 +1802,14 @@ create trigger trip_member_message before update on public.trip_members
   for each row execute function public.trip_member_message();
 
 -- 함수 권한: 여행방 함수는 로그인한 사람만, 트리거 함수는 아무도 직접 못 부르게
-revoke execute on function public.create_trip(text), public.join_trip(text), public.leave_trip(uuid),
+revoke execute on function public.leave_trip(uuid),
   public.is_trip_member(uuid)
 from public, anon;
-grant execute on function public.create_trip(text), public.join_trip(text), public.leave_trip(uuid),
+grant execute on function public.leave_trip(uuid),
   public.is_trip_member(uuid)
 to authenticated;
 revoke execute on function public.check_trip_event(), public.trip_event_message(), public.trip_member_message(),
-  public.drop_empty_trip(), public.trip_display_name(uuid, uuid)
+  public.trip_display_name(uuid, uuid)
 from public, anon, authenticated;
 
 -- 채팅 새 메시지를 바로 받기 (Realtime). 표를 새로 만들었으니 다시 등록
@@ -1858,3 +1819,88 @@ begin
     alter publication supabase_realtime add table public.trip_messages;
   end if;
 end $$;
+
+-- 여행방 만들기 · 초대코드로 참여 · 방장 기능 (017). 만든 사람이 방장, 방장이 없는 방에 처음 들어온 사람이 방장
+create or replace function public.create_trip(p_name text)
+returns public.trips language plpgsql security definer set search_path = '' as $$
+declare t public.trips;
+begin
+  if auth.uid() is null then raise exception '다시 로그인해 주세요'; end if;
+  insert into public.trips (name, owner_id) values (trim(p_name), auth.uid()) returning * into t;
+  insert into public.trip_members (trip_id, user_id) values (t.id, auth.uid());
+  return t;
+end $$;
+
+create or replace function public.join_trip(p_code text)
+returns public.trips language plpgsql security definer set search_path = '' as $$
+declare t public.trips;
+begin
+  if auth.uid() is null then raise exception '다시 로그인해 주세요'; end if;
+  select * into t from public.trips where invite_code = upper(trim(p_code));
+  if t.id is null then raise exception '여행 초대코드를 찾을 수 없어요'; end if;
+  if not exists (select 1 from public.trip_members where trip_id = t.id and user_id = auth.uid()) then
+    insert into public.trip_members (trip_id, user_id) values (t.id, auth.uid());
+    insert into public.trip_messages (trip_id, user_id, kind, body)
+    values (t.id, auth.uid(), 'system', format('%s님이 여행방에 들어왔어요', public.trip_display_name(t.id, auth.uid())));
+  end if;
+  if t.owner_id is null then
+    update public.trips set owner_id = auth.uid() where id = t.id returning * into t;
+  end if;
+  return t;
+end $$;
+
+-- 여행방 이름 바꾸기 (방장만)
+create or replace function public.rename_trip(p_trip uuid, p_name text)
+returns public.trips language plpgsql security definer set search_path = '' as $$
+declare t public.trips;
+begin
+  if not exists (select 1 from public.trips where id = p_trip and owner_id = auth.uid()) then
+    raise exception '방장만 여행방 이름을 바꿀 수 있어요';
+  end if;
+  update public.trips set name = trim(p_name) where id = p_trip returning * into t;
+  return t;
+end $$;
+
+-- 방장 넘기기 (방장만, 여행방 사람에게만)
+create or replace function public.transfer_trip_owner(p_trip uuid, p_user uuid)
+returns public.trips language plpgsql security definer set search_path = '' as $$
+declare t public.trips;
+begin
+  if not exists (select 1 from public.trips where id = p_trip and owner_id = auth.uid()) then
+    raise exception '방장만 방장을 넘길 수 있어요';
+  end if;
+  if not exists (select 1 from public.trip_members where trip_id = p_trip and user_id = p_user) then
+    raise exception '이 여행방 사람에게만 넘길 수 있어요';
+  end if;
+  update public.trips set owner_id = p_user where id = p_trip returning * into t;
+  return t;
+end $$;
+
+-- 내보내기 (방장만). 그 사람이 고른 곳은 지우고 일정·채팅은 남긴다
+create or replace function public.kick_trip_member(p_trip uuid, p_user uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not exists (select 1 from public.trips where id = p_trip and owner_id = auth.uid()) then
+    raise exception '방장만 내보낼 수 있어요';
+  end if;
+  if p_user = auth.uid() then raise exception '나 자신은 내보낼 수 없어요. 여행방 나가기를 이용해 주세요'; end if;
+  if not exists (select 1 from public.trip_members where trip_id = p_trip and user_id = p_user) then
+    raise exception '이 여행방 사람이 아니에요';
+  end if;
+  insert into public.trip_messages (trip_id, user_id, kind, body)
+  values (p_trip, auth.uid(), 'system', format('%s님이 여행방에서 나갔어요', public.trip_display_name(p_trip, p_user)));
+  delete from public.trip_picks where trip_id = p_trip and user_id = p_user;
+  delete from public.trip_members where trip_id = p_trip and user_id = p_user;
+end $$;
+
+revoke execute on function public.create_trip(text), public.join_trip(text), public.rename_trip(uuid, text),
+  public.transfer_trip_owner(uuid, uuid), public.kick_trip_member(uuid, uuid)
+from public, anon;
+grant execute on function public.create_trip(text), public.join_trip(text), public.rename_trip(uuid, text),
+  public.transfer_trip_owner(uuid, uuid), public.kick_trip_member(uuid, uuid)
+to authenticated;
+
+-- 고정 여행방 하나 (016). 초대코드는 DB가 임의로 정한다
+insert into public.trips (name, owner_id)
+select '🍊 제주 여행', null
+where not exists (select 1 from public.trips where name = '🍊 제주 여행');

@@ -1,4 +1,4 @@
-// 우리끼리(옛 이름 데일리미션) 푸시 알림 보내기 (Supabase Edge Function)
+// 우리끼리 푸시 알림 보내기 (Supabase Edge Function)
 //
 // GET  → 브라우저가 푸시 구독할 때 쓰는 공개 키를 돌려준다
 // POST → 아직 안 보낸 알림(notifications)을 가져가서 각 기기로 푸시를 보낸다

@@ -1,5 +1,5 @@
 // 화면 모드: system(휴대폰 설정 따라가기) / light / dark. 이 기기에만 저장한다.
-const KEY = 'daily-mission-theme';
+const KEY = 'woorikkiri-theme';
 const media = window.matchMedia('(prefers-color-scheme: dark)');
 
 export const getTheme = () => localStorage.getItem(KEY) || 'system';

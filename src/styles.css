@@ -542,7 +542,7 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 .trip-drop-done { margin: 8px; }
 
 /* 탭 4개 (지도 · 고른 곳 · 일정 · 채팅) */
-.trip .tabs { grid-template-columns: repeat(4, 1fr); z-index: 30; }
+.trip .tabs { grid-template-columns: repeat(5, 1fr); z-index: 30; }
 .trip-modal { z-index: 60; }
 .trip-modal .modal { gap: 12px; }
 
@@ -617,3 +617,14 @@ input:disabled { background: var(--sunken); color: var(--muted); }
 
 /* 로그인 화면 앱 아이콘 */
 .logo-img { width: 72px; height: 72px; border-radius: 18px; }
+
+/* 여행방 설정: 이름 줄, 방 종류 고르기 */
+.trip-room-title { display: flex; align-items: center; gap: 8px; }
+.trip-room-title h3 { flex: 1; margin: 0; }
+.trip-room-title input { flex: 1; min-width: 0; }
+.kind-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.kind-pick button { padding: 12px 8px; border-radius: 12px; border: 2px solid var(--line, #e3e1f0); background: var(--card, #fff); color: inherit; font: inherit; text-align: center; }
+.kind-pick button.on { border-color: var(--primary, #6c5ce7); background: var(--primary-soft); font-weight: 700; }
+.kind-pick small { display: block; font-weight: 400; opacity: .7; margin-top: 2px; }
+.trip .topbar .link { white-space: nowrap; flex: none; }
+.trip .topbar h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

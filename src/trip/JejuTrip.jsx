@@ -13,6 +13,7 @@ import { season } from './season';
 import { CAT, TRIP_DATES, md, hm } from './common';
 import TripSchedule from './TripSchedule';
 import TripChat from './TripChat';
+import TripSettings from './TripSettings';
 
 const REGIONS = ['제주시내·공항', '애월', '한림·한경', '조천·함덕', '구좌', '우도', '성산·표선·남원', '서귀포시내', '중문·안덕·대정'];
 const LEVELS = [
@@ -185,7 +186,7 @@ function TripMap({ places, levelOf, onSelect, selId, focus, visible, planPins })
   return <div ref={box} className="trip-map" />;
 }
 
-export default function JejuTrip({ user, trip, onExit, onLeave }) {
+export default function JejuTrip({ user, trip, onExit, renderGuide }) {
   const [places, setPlaces] = useState(null);
   const [picks, setPicks] = useState([]);
   const [tab, setTab] = useState('map');
@@ -305,30 +306,8 @@ export default function JejuTrip({ user, trip, onExit, onLeave }) {
   const saveEvent = async (ev) => { await api.saveTripEvent(trip.id, ev); await loadPlan(); };
   const deleteEvent = async (id) => { await api.deleteTripEvent(id); await loadPlan(); };
 
-  // 여행방 정보 (👥 버튼)
-  const [roomOpen, setRoomOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const copyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(trip.inviteCode);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setError('복사하지 못했어요. 코드를 길게 눌러 복사해 주세요');
-    }
-  };
-  const leave = async () => {
-    const last = members.length <= 1;
-    if (!window.confirm(last
-      ? '마지막 사람이라 나가면 이 여행방(고른 곳·일정·채팅)이 모두 지워져요. 나갈까요?'
-      : '여행방에서 나갈까요? 내가 고른 곳은 지워지고, 일정과 채팅은 남아요.')) return;
-    try {
-      await api.leaveTrip(user.id, trip.id);
-      onLeave();
-    } catch (e) {
-      setError(e.message);
-    }
-  };
+  // 여행방 이름·방장이 바뀌면 화면에도 바로 반영 (⚙️ 설정 탭)
+  const [room, setRoom] = useState(trip);
 
   const card = selected && (
     <PlaceCard
@@ -354,27 +333,9 @@ export default function JejuTrip({ user, trip, onExit, onLeave }) {
     <div className={`page with-tabs trip ${tab === 'chat' ? 'chat-open' : ''}`}>
       <header className="topbar">
         <button className="link back-link" onClick={onExit}>‹ 우리끼리</button>
-        <h2>🍊 {trip.name} <span className="muted small">{TRIP_DATES}</span></h2>
-        <button className="link" onClick={() => setRoomOpen((x) => !x)}>👥 {members.length}명</button>
+        <h2>{room.name} <span className="muted small">{TRIP_DATES}</span></h2>
+        <button className="link" onClick={() => setTab('settings')}>👥 {members.length}명</button>
       </header>
-
-      {/* 여행방 정보: 초대코드 · 들어온 사람 · 나가기 */}
-      {roomOpen && (
-        <section className="card stack">
-          <div className="invite">
-            <span className="muted small">여행 초대코드</span>
-            <b className="code">{trip.inviteCode}</b>
-            <button className="btn small" onClick={copyCode}>{copied ? '복사됨 ✓' : '복사'}</button>
-          </div>
-          <p className="muted small">이 코드를 받은 친구는 그룹 선택 화면 맨 아래 🍊 제주 여행 → <b>코드로 참여</b>에서 들어올 수 있어요. 미션 그룹이 달라도 괜찮아요.</p>
-          <div className="trip-chips">
-            {members.map((m) => (
-              <span key={m.id} className="chip on">{trip.ownerId === m.id ? '👑 ' : ''}{nameOf(m.id)}{names.get(m.id) !== m.nickname ? ` (${m.nickname})` : ''}</span>
-            ))}
-          </div>
-          <button className="btn danger small" onClick={leave}>여행방 나가기</button>
-        </section>
-      )}
 
       {error && <div className="error">{error}</div>}
       {!places && <div className="center-screen muted">지도와 장소를 불러오는 중…</div>}
@@ -488,8 +449,15 @@ export default function JejuTrip({ user, trip, onExit, onLeave }) {
         <TripChat user={user} tripId={trip.id} nameOf={nameOf} places={places} onOpenPlace={openPlace} />
       )}
 
+      {tab === 'settings' && (
+        <TripSettings
+          user={user} trip={room} infos={infos} nameOf={nameOf} onTripChange={setRoom} onReload={loadPlan}
+          onLeft={onExit} onExit={onExit} renderGuide={renderGuide}
+        />
+      )}
+
       <nav className="tabs">
-        {[['map', '🗺', '지도'], ['list', '⭐', '고른 곳'], ['plan', '📅', '일정'], ['chat', '💬', '채팅']].map(([id, icon, label]) => (
+        {[['map', '🗺', '지도'], ['list', '⭐', '고른 곳'], ['plan', '📅', '일정'], ['chat', '💬', '채팅'], ['settings', '⚙️', '설정']].map(([id, icon, label]) => (
           <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
             <span>{icon}</span>
             {label}

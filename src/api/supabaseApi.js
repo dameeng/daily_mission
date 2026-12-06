@@ -462,6 +462,20 @@ export const api = {
     check(await supabase.rpc('leave_trip', { p_trip: tripId }));
   },
 
+  /** 여행방 설정 (방장만): 이름 바꾸기 · 방장 넘기기 · 내보내기 */
+  renameTrip: async (_userId, tripId, name) => {
+    const n = name.trim();
+    if (!n) throw new ApiError('여행방 이름을 입력해 주세요');
+    return toTrip(check(await supabase.rpc('rename_trip', { p_trip: tripId, p_name: n.slice(0, 30) })));
+  },
+
+  transferTripOwner: async (_userId, tripId, toUserId) =>
+    toTrip(check(await supabase.rpc('transfer_trip_owner', { p_trip: tripId, p_user: toUserId }))),
+
+  kickTripMember: async (_userId, tripId, targetId) => {
+    check(await supabase.rpc('kick_trip_member', { p_trip: tripId, p_user: targetId }));
+  },
+
   /** 이 여행방 사람들이 고른 장소 [{ userId, placeId, level }] */
   tripPicks: async (tripId) => {
     const rows = check(await supabase.from('trip_picks').select('user_id, place_id, level').eq('trip_id', tripId));
